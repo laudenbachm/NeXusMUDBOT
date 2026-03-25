@@ -98,14 +98,17 @@ class BotConnection:
         self.discord_link       = config.get('bot', 'discord_link', fallback='')
         self.gossip_ad_message  = config.get('bot', 'gossip_ad_message', fallback='').strip()
         self.gossip_ad_interval = config.getint('bot', 'gossip_ad_interval', fallback=21600)
+        self.game_name          = config.get('game', 'name')
         self.welcome_message    = config.get('bot', 'welcome_message', fallback='').strip()
 
-        # Substitute {discord_link} placeholder in the ad and welcome messages at load time.
+        # Substitute static placeholders in the ad and welcome messages at load time.
         # {username} in the welcome message is substituted at send time (different per player).
         if self.gossip_ad_message:
             self.gossip_ad_message = self.gossip_ad_message.replace('{discord_link}', self.discord_link)
         if self.welcome_message:
-            self.welcome_message = self.welcome_message.replace('{discord_link}', self.discord_link)
+            self.welcome_message = (self.welcome_message
+                .replace('{discord_link}', self.discord_link)
+                .replace('{game_name}',    self.game_name))
 
         self.login: LoginSequence              = LoginSequence(config)
         self.writer: Optional[telnetlib3.TelnetWriter] = None
