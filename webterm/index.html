@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MUDBot Live Terminal</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+
+        body {
+            background: #0d0d0d;
+            color: #cccccc;
+            font-family: 'Courier New', Courier, monospace;
+            font-size: 14px;
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+        }
+
+        /* ── Header bar ── */
+        #header {
+            background: #1a1a1a;
+            border-bottom: 1px solid #333;
+            padding: 10px 16px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-shrink: 0;
+        }
+
+        #header-left {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+
+        #header h1 {
+            font-size: 15px;
+            color: #00cc66;
+            letter-spacing: 1px;
+        }
+
+        #header .subtitle {
+            font-size: 12px;
+            color: #666;
+        }
+
+        /* ── Live indicator dot ── */
+        #status-dot {
+            width: 9px;
+            height: 9px;
+            border-radius: 50%;
+            background: #00cc66;
+            display: inline-block;
+            animation: pulse 2s infinite;
+        }
+
+        #status-dot.offline {
+            background: #cc3333;
+            animation: none;
+        }
+
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50%       { opacity: 0.3; }
+        }
+
+        #status-label {
+            font-size: 12px;
+            color: #666;
+        }
+
+        /* ── Controls ── */
+        #controls {
+            display: flex;
+            align-items: center;
+            gap: 14px;
+            font-size: 12px;
+            color: #666;
+        }
+
+        #controls label {
+            display: flex;
+            align-items: center;
+            gap: 5px;
+            cursor: pointer;
+            user-select: none;
+        }
+
+        #controls input[type=checkbox] {
+            accent-color: #00cc66;
+            cursor: pointer;
+        }
+
+        #clear-btn {
+            background: none;
+            border: 1px solid #444;
+            color: #888;
+            font-family: inherit;
+            font-size: 12px;
+            padding: 3px 10px;
+            border-radius: 3px;
+            cursor: pointer;
+        }
+
+        #clear-btn:hover {
+            border-color: #888;
+            color: #ccc;
+        }
+
+        /* ── Terminal output area ── */
+        #terminal {
+            flex: 1;
+            overflow-y: auto;
+            padding: 10px 14px;
+            line-height: 1.5;
+            white-space: pre-wrap;
+            word-break: break-all;
+        }
+
+        #terminal::-webkit-scrollbar       { width: 6px; }
+        #terminal::-webkit-scrollbar-track { background: #111; }
+        #terminal::-webkit-scrollbar-thumb { background: #333; border-radius: 3px; }
+
+        .line { display: block; }
+
+        /* ── Footer ── */
+        #footer {
+            background: #1a1a1a;
+            border-top: 1px solid #2a2a2a;
+            padding: 5px 16px;
+            font-size: 11px;
+            color: #444;
+            flex-shrink: 0;
+            display: flex;
+            justify-content: space-between;
+        }
+    </style>
+</head>
+<body>
+
+<div id="header">
+    <div id="header-left">
+        <span id="status-dot"></span>
+        <div>
+            <h1>MUDBot Live Terminal</h1>
+            <div class="subtitle">HellaMUD @ playpenbbs.com</div>
+        </div>
+    </div>
+    <div id="controls">
+        <span id="status-label">Connecting...</span>
+        <label><input type="checkbox" id="autoscroll" checked> Auto-scroll</label>
+        <button id="clear-btn" onclick="clearTerminal()">Clear</button>
+    </div>
+</div>
+
+<div id="terminal"></div>
+
+<div id="footer">
+    <span>Created with Love &lt;3 by Mark Laudenbach in Iowa USA!</span>
+    <span id="line-count">0 lines</span>
+</div>
+
+<!-- ansi_up: converts ANSI escape codes to HTML color spans -->
+<script src="https://cdn.jsdelivr.net/npm/ansi_up@5/ansi_up.min.js"></script>
+<script>
+    const terminal   = document.getElementById('terminal');
+    const statusDot  = document.getElementById('status-dot');
+    const statusLabel = document.getElementById('status-label');
+    const lineCount  = document.getElementById('line-count');
+    const autoscroll = document.getElementById('autoscroll');
+
+    const ansi = new AnsiUp();
+    ansi.use_classes = false;
+
+    let cursor      = 0;   // Last line index received from server
+    let totalLines  = 0;   // Total lines displayed
+    let lastSuccess = Date.now();
+
+    function clearTerminal() {
+        terminal.innerHTML = '';
+        totalLines = 0;
+        lineCount.textContent = '0 lines';
+    }
+
+    function setStatus(online) {
+        if (online) {
+            statusDot.classList.remove('offline');
+            statusLabel.textContent = 'Live';
+            lastSuccess = Date.now();
+        } else {
+            statusDot.classList.add('offline');
+            statusLabel.textContent = 'No data';
+        }
+    }
+
+    function appendLines(lines) {
+        const fragment = document.createDocumentFragment();
+
+        lines.forEach(raw => {
+            const span = document.createElement('span');
+            span.className = 'line';
+            span.innerHTML = ansi.ansi_to_html(raw);
+            fragment.appendChild(span);
+        });
+
+        terminal.appendChild(fragment);
+        totalLines += lines.length;
+        lineCount.textContent = totalLines.toLocaleString() + ' lines';
+
+        if (autoscroll.checked) {
+            terminal.scrollTop = terminal.scrollHeight;
+        }
+    }
+
+    async function fetchLines() {
+        try {
+            const url = `data.php?since=${cursor}&_=${Date.now()}`;
+            const res = await fetch(url);
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+
+            const data = await res.json();
+
+            if (data.lines && data.lines.length > 0) {
+                appendLines(data.lines);
+                setStatus(true);
+            } else if (cursor === 0 && data.total === 0) {
+                // Log file doesn't exist yet
+                setStatus(false);
+            } else {
+                // No new lines — still connected
+                if (Date.now() - lastSuccess < 30000) setStatus(true);
+                else setStatus(false);
+            }
+
+            cursor = data.total;
+
+        } catch (e) {
+            setStatus(false);
+        }
+    }
+
+    // Initial load then poll every 2 seconds
+    fetchLines();
+    setInterval(fetchLines, 2000);
+</script>
+
+</body>
+</html>

@@ -77,6 +77,9 @@ async def run_headless(config: ConfigParser):
     Run the bot without a TUI. Output is written to mudbot.log and stdout
     as plain text (ANSI codes stripped). Good for running as a background
     service or when a full terminal isn't available.
+
+    Also writes raw game output (ANSI codes intact) to webterm.log so the
+    web terminal at /mudbot/ can display it with full colors.
     """
     from core.parser import strip_ansi
 
@@ -85,15 +88,21 @@ async def run_headless(config: ConfigParser):
 
     bot = BotConnection(config, db)
 
+    # Open webterm.log for the web terminal — raw ANSI output, one line per entry
+    webterm = open('webterm.log', 'a', encoding='utf-8', errors='replace')
+
     async def print_output(raw_line: str):
-        """Print plain-text game output to stdout."""
+        """Print plain-text game output to stdout and raw ANSI to webterm.log."""
         print(strip_ansi(raw_line), end='', flush=True)
+        webterm.write(raw_line if raw_line.endswith('\n') else raw_line + '\n')
+        webterm.flush()
 
     bot.output_callback = print_output
 
     try:
         await bot.run()
     finally:
+        webterm.close()
         await db.disconnect()
 
 

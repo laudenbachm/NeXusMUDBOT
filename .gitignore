@@ -13,6 +13,7 @@ server.cfg
 # Bot log files
 *.log
 *.log.bak
+webterm.log
 
 # Python virtual environment
 venv/
