@@ -20,6 +20,7 @@ import logging
 import re
 from typing import Callable, Optional
 
+import aiohttp
 import telnetlib3
 
 from core.login import LoginSequence
@@ -193,6 +194,26 @@ class BotConnection:
             message = gossip_match.group(2).strip()
             logger.info(f"Gossip from '{sender}': {message}")
             await self.db.log_gossip(sender, message)
+            await self._send_discord_gossip(sender, message)
+
+    async def _send_discord_gossip(self, sender: str, message: str):
+        """
+        Post a gossip message to a Discord channel via webhook.
+        The webhook URL is set in config.cfg [bot] discord_gossip_webhook.
+        If the setting is blank or missing, this does nothing.
+        """
+        webhook_url = self.config.get('bot', 'discord_gossip_webhook', fallback='').strip()
+        if not webhook_url:
+            return
+
+        payload = {'content': f'**{sender}** gossips: {message}'}
+        try:
+            async with aiohttp.ClientSession() as session:
+                async with session.post(webhook_url, json=payload) as resp:
+                    if resp.status not in (200, 204):
+                        logger.warning(f"Discord webhook returned status {resp.status}")
+        except Exception as e:
+            logger.warning(f"Discord webhook error: {e}")
 
     async def _read_loop(self, reader: telnetlib3.TelnetReader):
         """
