@@ -115,3 +115,9 @@ discord_link = https://discord.gg/your-invite-code
 # Discord webhook URL for gossip relay (leave blank to disable)
 # To create a webhook: Discord channel settings -> Integrations -> Webhooks -> New Webhook
 discord_gossip_webhook =
+
+# In-game advertisement message gossipped periodically by the bot.
+# Use {discord_link} to insert the discord_link value automatically.
+# Leave gossip_ad_message blank to disable.
+gossip_ad_message = Join our Discord Server Today! {discord_link}
+gossip_ad_interval = 21600

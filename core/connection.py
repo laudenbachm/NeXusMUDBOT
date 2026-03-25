@@ -9,9 +9,10 @@ Manages the full lifecycle of the bot's BBS connection:
   - Drives the login sequence step by step
   - Detects in-game telepath commands and dispatches them
   - Sends periodic keepalive pings to prevent session timeout
+  - Sends periodic in-game gossip advertisement messages
   - Automatically reconnects after disconnect
 
-Version: 2026.03.22 8:00P
+Version: 2026.03.24 8:00P
 Created with Love <3 by Mark Laudenbach in Iowa USA!
 """
 
@@ -86,12 +87,22 @@ class BotConnection:
         self.keepalive_interval = config.getint('bot', 'keepalive_interval', fallback=120)
         self.reconnect_delay   = config.getint('bot', 'reconnect_delay', fallback=30)
 
+        self.bot_username      = config.get('bbs', 'bot_username')
+        self.discord_link      = config.get('bot', 'discord_link', fallback='')
+        self.gossip_ad_message = config.get('bot', 'gossip_ad_message', fallback='').strip()
+        self.gossip_ad_interval = config.getint('bot', 'gossip_ad_interval', fallback=21600)
+
+        # Substitute {discord_link} placeholder in the ad message
+        if self.gossip_ad_message:
+            self.gossip_ad_message = self.gossip_ad_message.replace('{discord_link}', self.discord_link)
+
         self.login: LoginSequence              = LoginSequence(config)
         self.writer: Optional[telnetlib3.TelnetWriter] = None
         self.session_id: Optional[int]         = None
         self.running:   bool                   = False
         self.connected: bool                   = False
         self._keepalive_task: Optional[asyncio.Task] = None
+        self._ad_task: Optional[asyncio.Task]  = None
 
     # -------------------------------------------------------------------------
     # Sending Data
@@ -194,7 +205,10 @@ class BotConnection:
             message = gossip_match.group(2).strip()
             logger.info(f"Gossip from '{sender}': {message}")
             await self.db.log_gossip(sender, message)
-            await self._send_discord_gossip(sender, message)
+
+            # Don't relay the bot's own ad gossips to Discord
+            if sender.lower() != self.bot_username.lower():
+                await self._send_discord_gossip(sender, message)
 
     async def _send_discord_gossip(self, sender: str, message: str):
         """
@@ -272,6 +286,27 @@ class BotConnection:
                 logger.debug("Sending keepalive ping.")
                 await self.send('\r')
 
+    async def _ad_loop(self):
+        """
+        Periodically gossip an advertisement message in-game.
+        Only runs if gossip_ad_message is set in config.cfg [bot].
+        Waits one full interval before the first post so it doesn't fire
+        immediately on connect. Interval is set by gossip_ad_interval (seconds).
+        """
+        if not self.gossip_ad_message:
+            return
+
+        logger.info(
+            f"Ad loop started. Will gossip every {self.gossip_ad_interval}s: "
+            f"'{self.gossip_ad_message}'"
+        )
+
+        while self.running and self.connected:
+            await asyncio.sleep(self.gossip_ad_interval)
+            if self.connected and self.login.logged_in:
+                logger.info(f"Sending ad gossip: {self.gossip_ad_message}")
+                await self.send(f"gossip {self.gossip_ad_message}\r")
+
     # -------------------------------------------------------------------------
     # Connect / Reconnect
     # -------------------------------------------------------------------------
@@ -296,8 +331,9 @@ class BotConnection:
             self.session_id = await self.db.log_session_start()
             logger.info(f"Connected. Session ID: {self.session_id}")
 
-            # Start keepalive as a background task
+            # Start keepalive and ad loop as background tasks
             self._keepalive_task = asyncio.create_task(self._keepalive_loop())
+            self._ad_task        = asyncio.create_task(self._ad_loop())
 
             # Read until the connection drops
             await self._read_loop(reader)
@@ -312,6 +348,8 @@ class BotConnection:
             self.connected = False
             if self._keepalive_task:
                 self._keepalive_task.cancel()
+            if self._ad_task:
+                self._ad_task.cancel()
             if self.session_id:
                 await self.db.log_session_end(self.session_id, "Disconnected")
                 self.session_id = None
