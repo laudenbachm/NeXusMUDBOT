@@ -1,0 +1,67 @@
+"""
+MUDBot - Info / Utility Commands
+Handles informational commands that send data back to players.
+
+Commands handled here:
+  @discord - Send the player the Discord server invite link
+  @help    - Send the player a list of available bot commands
+  @stats   - Send the player their usage stats from the database
+
+Version: 2026.03.22 8:00P
+Created with Love <3 by Mark Laudenbach in Iowa USA!
+"""
+
+import logging
+import commands.registry as cmd_registry
+from commands.registry import command
+
+logger = logging.getLogger('mudbot.commands.info')
+
+
+@command("@discord")
+async def cmd_discord(bot, player: str, args: str):
+    """
+    Send the player a telepath with the Discord server invite link.
+    The link is configured in config.cfg under [bot] discord_link.
+    """
+    discord_link = bot.config.get('bot', 'discord_link', fallback='')
+
+    if discord_link:
+        await bot.send(f"/{player} Here is the link to our Discord server: {discord_link}\r")
+        logger.info(f"Sent Discord link to {player}")
+    else:
+        logger.warning("@discord command used but discord_link is not set in config.cfg [bot]")
+
+
+@command("@help")
+async def cmd_help(bot, player: str, args: str):
+    """Send the player a list of all registered bot commands with usage hints."""
+    await bot.send(
+        f"/{player} Commands: @saint @good @neutral @evil <points> "
+        f"@retrain @lawful @unlawful @discord @stats @help\r"
+    )
+    logger.info(f"Sent help list to {player}")
+
+
+@command("@stats")
+async def cmd_stats(bot, player: str, args: str):
+    """
+    Send the player their usage stats from the database.
+    Shows total commands used, first seen date, and last known alignment.
+    """
+    stats = await bot.db.get_player_stats(player)
+
+    if stats:
+        first_seen  = stats['first_seen'].strftime('%Y-%m-%d')
+        last_seen   = stats['last_seen'].strftime('%Y-%m-%d')
+        count       = stats['command_count']
+        alignment   = stats['last_alignment'] or 'unknown'
+        await bot.send(
+            f"/{player} Stats: Commands used: {count} | "
+            f"First seen: {first_seen} | Last seen: {last_seen} | "
+            f"Alignment: {alignment}\r"
+        )
+    else:
+        await bot.send(f"/{player} No stats on file for you yet.\r")
+
+    logger.info(f"Sent stats to {player}")

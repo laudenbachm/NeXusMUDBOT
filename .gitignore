@@ -1,0 +1,48 @@
+# =============================================================================
+# MUDBot .gitignore
+# =============================================================================
+
+# Bot configuration — contains real credentials (passwords, DB info)
+# Copy config.cfg.example to config.cfg and fill in your own values
+config.cfg
+
+# Server deployment credentials — contains SSH password
+# Copy server.cfg.example to server.cfg and fill in your own values
+server.cfg
+
+# Bot log files
+*.log
+*.log.bak
+
+# Python virtual environment
+venv/
+.venv/
+env/
+
+# Python cache files
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.Python
+
+# Distribution / build artifacts
+dist/
+build/
+*.egg-info/
+*.egg
+
+# Editor and IDE files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS generated files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Claude Code project files
+.claude/

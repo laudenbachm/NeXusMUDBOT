@@ -1,0 +1,113 @@
+# =============================================================================
+# MUDBot Configuration File
+# Version: 2026.03.22 8:00P
+# Created with Love <3 by Mark Laudenbach in Iowa USA!
+#
+# SETUP:
+#   Copy this file to config.cfg and fill in your own values.
+#   config.cfg is listed in .gitignore — never commit it (it has passwords).
+#
+# This file controls everything about how the bot connects and behaves.
+# Designed to support any Major BBS / Worldgroup system (MajorMUD, HellaMUD, etc.)
+# =============================================================================
+
+
+# -----------------------------------------------------------------------------
+# BBS Connection Settings
+# -----------------------------------------------------------------------------
+[bbs]
+host     = your-bbs.example.com
+port     = 23
+encoding = cp437
+
+# Bot account credentials on the BBS
+bot_username = YourBotUsername
+bot_password  = YourBotPassword
+
+
+# -----------------------------------------------------------------------------
+# Game Settings
+# These values are substituted into login_sequence responses via {game_name}
+# and {enter_command} placeholders.
+# -----------------------------------------------------------------------------
+[game]
+name          = YOURGAME
+enter_command = E
+
+
+# -----------------------------------------------------------------------------
+# Login Sequence
+#
+# Define each BBS login step as:
+#   step_N = prompt_text|response
+#
+# - Steps are matched IN ORDER. When the bot sees prompt_text in a line, it
+#   sends the response and advances to the next step.
+# - ANSI color codes are stripped before matching, so colors don't matter.
+# - Add or remove steps freely. Number them step_1, step_2, step_3, etc.
+#   Gaps in numbering are fine (step_1, step_3 skips step_2).
+#
+# Available placeholders:
+#   {username}      - bot_username from [bbs]
+#   {password}      - bot_password from [bbs]
+#   {game_name}     - name from [game]
+#   {enter_command} - enter_command from [game]
+#
+# The example below matches a standard Major BBS / Worldgroup login flow.
+# Adjust the prompt text to match what YOUR BBS actually displays.
+# -----------------------------------------------------------------------------
+[login_sequence]
+step_1 = Please Enter your User-ID|{username}
+step_2 = Enter your PASSWORD|{password}
+step_3 = for help, or X to Exit|/go {game_name}
+step_4 = [{game_name}]|{enter_command}
+
+# Example for systems with more prompts - just uncomment and adjust:
+# step_5 = Enter your terminal type|ANSI
+
+
+# -----------------------------------------------------------------------------
+# Always-Respond Prompts
+#
+# These prompts are answered EVERY TIME they appear, anywhere in the session
+# (during login, in menus, in-game, etc.). Perfect for the N/Q/C prompt that
+# can pop up multiple times throughout a session.
+#
+# Format:  prompt_N = prompt_text|response
+#
+# Add as many as your BBS needs. They are checked on every single line received.
+# -----------------------------------------------------------------------------
+[always_respond]
+prompt_1 = (N)onstop, (Q)uit, or (C)ontinue?|N
+
+# Example: some systems have additional "press any key" type prompts:
+# prompt_2 = Press ENTER to continue|
+
+
+# -----------------------------------------------------------------------------
+# Database Settings (MySQL / MariaDB)
+# -----------------------------------------------------------------------------
+[database]
+host     = localhost
+port     = 3306
+database = your_database_name
+username = your_db_user
+password = your_db_password
+
+
+# -----------------------------------------------------------------------------
+# Bot Behavior Settings
+# -----------------------------------------------------------------------------
+[bot]
+# How often to send a blank keepalive to prevent the BBS from timing us out (seconds)
+keepalive_interval = 120
+
+# How long to wait before reconnecting after a disconnect (seconds)
+reconnect_delay = 30
+
+# Log level: DEBUG, INFO, WARNING, ERROR
+# Use DEBUG to see every line received/sent (verbose but useful for setup)
+log_level = INFO
+
+# Discord server invite link (used by the @discord command)
+discord_link = https://discord.gg/your-invite-code

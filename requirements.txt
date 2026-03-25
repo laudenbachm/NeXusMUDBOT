@@ -1,0 +1,4 @@
+telnetlib3>=1.0.4
+aiomysql>=0.2.0
+textual>=0.61.0
+rich>=13.7.0

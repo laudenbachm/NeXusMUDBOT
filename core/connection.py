@@ -1,0 +1,318 @@
+"""
+MUDBot - Telnet Connection Manager
+Manages the full lifecycle of the bot's BBS connection:
+
+  - Async telnet read/write via telnetlib3
+  - Passes raw output (with ANSI) to the TUI for colorful display
+  - Strips ANSI before any text matching or logging
+  - Checks always-respond prompts on every received line
+  - Drives the login sequence step by step
+  - Detects in-game telepath commands and dispatches them
+  - Sends periodic keepalive pings to prevent session timeout
+  - Automatically reconnects after disconnect
+
+Version: 2026.03.22 8:00P
+Created with Love <3 by Mark Laudenbach in Iowa USA!
+"""
+
+import asyncio
+import logging
+import re
+from typing import Callable, Optional
+
+import telnetlib3
+
+from core.login import LoginSequence
+from core.parser import strip_ansi
+import commands.registry as cmd_registry
+
+# Load command modules so their @command decorators register into the registry.
+# To add new commands: create a file in commands/ and import it here.
+import commands.alignment  # noqa: F401 - registers @saint, @good, @evil, etc.
+import commands.info       # noqa: F401 - registers @discord
+
+logger = logging.getLogger('mudbot.connection')
+
+# Matches in-game telepath messages directed at the bot.
+# Captures: (sender_name, @command, optional_args)
+#
+# Uses re.search() (not match()) because BBS game lines often bundle
+# the HP prompt and the telepath on the same string, e.g.:
+#   "[HP=35    ]:   Markey telepaths:     @saint"
+#
+# The negative lookbehind (?<![A-Za-z]) anchors the sender name to a
+# word boundary so we don't accidentally grab mid-word content like "HP".
+# Sender names may contain letters, digits, and spaces (e.g. "Just Cause").
+TELEPATH_PATTERN = re.compile(
+    r'(?<![A-Za-z])([A-Za-z][A-Za-z0-9 ]*?)\s+telepaths:\s+(@\S+)(?:\s+(.*))?',
+    re.IGNORECASE
+)
+
+# Matches public gossip messages from any player.
+# Captures: (sender_name, message)
+GOSSIP_PATTERN = re.compile(
+    r'(?<![A-Za-z])([A-Za-z][A-Za-z0-9 ]*?)\s+gossips:\s+(.*)',
+    re.IGNORECASE
+)
+
+# How long to wait with no new data before flushing the buffer as a prompt.
+# BBS prompts often don't end with a newline, so we flush after a short pause.
+PROMPT_FLUSH_SECONDS = 0.4
+
+
+class BotConnection:
+    """
+    Manages one persistent BBS session, with automatic reconnection.
+    Pass an output_callback to receive raw lines for TUI display.
+    """
+
+    def __init__(self, config, db, output_callback: Optional[Callable] = None):
+        """
+        Args:
+            config:           ConfigParser instance loaded from config.cfg.
+            db:               Database instance (already connected).
+            output_callback:  Optional async function(raw_line: str) called for
+                              each line of output. Used by the TUI to display
+                              game text with ANSI colors intact.
+        """
+        self.config          = config
+        self.db              = db
+        self.output_callback = output_callback
+
+        self.host              = config.get('bbs', 'host')
+        self.port              = config.getint('bbs', 'port', fallback=23)
+        self.encoding          = config.get('bbs', 'encoding', fallback='cp437')
+        self.keepalive_interval = config.getint('bot', 'keepalive_interval', fallback=120)
+        self.reconnect_delay   = config.getint('bot', 'reconnect_delay', fallback=30)
+
+        self.login: LoginSequence              = LoginSequence(config)
+        self.writer: Optional[telnetlib3.TelnetWriter] = None
+        self.session_id: Optional[int]         = None
+        self.running:   bool                   = False
+        self.connected: bool                   = False
+        self._keepalive_task: Optional[asyncio.Task] = None
+
+    # -------------------------------------------------------------------------
+    # Sending Data
+    # -------------------------------------------------------------------------
+
+    async def send(self, text: str):
+        """
+        Write text to the BBS. Appends \\r\\n if no newline is present.
+        All commands and responses go through here.
+        """
+        if not self.writer:
+            logger.warning("Cannot send — not connected.")
+            return
+
+        # Ensure the line ends with a carriage return so the BBS accepts it
+        if not text.endswith('\r') and not text.endswith('\n'):
+            text += '\r'
+
+        self.writer.write(text)
+        logger.debug(f"SENT: {repr(text)}")
+
+    # -------------------------------------------------------------------------
+    # Input Processing
+    # -------------------------------------------------------------------------
+
+    async def _handle_line(self, raw_line: str):
+        """
+        Process one line of game output through all stages:
+          1. Send raw line (with ANSI) to TUI display callback.
+          2. Strip ANSI for logic work.
+          3. Log the plain-text line to the database.
+          4. Check always-respond prompts (e.g. N/Q/C) — fires every time.
+          5. If still in login sequence, advance the login steps.
+          6. If in-game, watch for telepath bot commands.
+        """
+        # Always feed raw output to the TUI so colors display correctly
+        if self.output_callback:
+            await self.output_callback(raw_line)
+
+        # Strip ANSI for all logic — we don't want color codes interfering
+        clean = strip_ansi(raw_line).strip()
+        if not clean:
+            return
+
+        # --- Always-respond check ---
+        # These fire every time, no matter what state we're in.
+        # The (N)onstop/(Q)uit/(C)ontinue? prompt lives here so the bot
+        # always answers it, even if it appears multiple times in a session.
+        always_response = self.login.check_always_respond(clean)
+        if always_response is not None:
+            await asyncio.sleep(0.3)  # Brief pause before responding
+            await self.send(always_response)
+
+            # BBS systems sometimes send the always-respond prompt and the
+            # next login prompt in the same data chunk (no newline between
+            # them). After answering the always-respond prompt we also check
+            # whether the current login step matches the same line so we don't
+            # miss it. This is safe: the server will queue both inputs.
+            if not self.login.logged_in:
+                login_response = self.login.check_login_step(clean)
+                if login_response:
+                    await asyncio.sleep(0.2)
+                    await self.send(login_response)
+            return  # Don't fall through to in-game telepath handling
+
+        # --- Login sequence ---
+        # Advance step by step until we're fully logged in.
+        if not self.login.logged_in:
+            login_response = self.login.check_login_step(clean)
+            if login_response:
+                await asyncio.sleep(0.3)
+                await self.send(login_response)
+            return  # Don't process in-game logic until login is complete
+
+        # --- In-game: telepath command detection ---
+        match = TELEPATH_PATTERN.search(clean)
+        if match:
+            sender       = match.group(1).strip()
+            command_name = match.group(2).strip()
+            args         = match.group(3).strip() if match.group(3) else ''
+
+            logger.info(f"Telepath from '{sender}': {command_name} {args}".strip())
+
+            # Log every telepath message (not just bot commands)
+            await self.db.log_telepath(sender, f"{command_name} {args}".strip())
+
+            # Dispatch to the command registry if it's a known bot command
+            if command_name.startswith('@'):
+                handled = await cmd_registry.dispatch(self, command_name, sender, args)
+                if handled:
+                    await self.db.log_command(sender, command_name, args, clean)
+                else:
+                    await self.send(f"/{sender} INVALID COMMAND — for a list of commands type @help\r")
+            return
+
+        # --- In-game: gossip logging ---
+        gossip_match = GOSSIP_PATTERN.search(clean)
+        if gossip_match:
+            sender  = gossip_match.group(1).strip()
+            message = gossip_match.group(2).strip()
+            logger.info(f"Gossip from '{sender}': {message}")
+            await self.db.log_gossip(sender, message)
+
+    async def _read_loop(self, reader: telnetlib3.TelnetReader):
+        """
+        Read data from the telnet stream continuously.
+
+        BBS systems send two kinds of output:
+          - Text lines ending in \\n  (normal game text, processed immediately)
+          - Prompts with NO newline  (waiting for input — detected via timeout)
+
+        We buffer incoming data and flush it after PROMPT_FLUSH_SECONDS of
+        silence, which catches prompts that don't end with a newline.
+        """
+        buffer = ''
+
+        while self.running:
+            try:
+                # Short read timeout so we can detect silent prompts quickly
+                data = await asyncio.wait_for(reader.read(4096), timeout=PROMPT_FLUSH_SECONDS)
+
+                if not data:
+                    logger.info("Connection closed by remote host.")
+                    break
+
+                buffer += data
+
+            except asyncio.TimeoutError:
+                # No new data arrived — if there's something in the buffer it
+                # is likely a prompt waiting for our input (no newline).
+                if buffer.strip():
+                    await self._handle_line(buffer)
+                    buffer = ''
+                continue
+
+            except Exception as e:
+                logger.error(f"Read error: {e}")
+                break
+
+            # Process all complete lines (those that end with \\n) right away
+            while '\n' in buffer:
+                line, buffer = buffer.split('\n', 1)
+                await self._handle_line(line)
+
+    # -------------------------------------------------------------------------
+    # Keepalive
+    # -------------------------------------------------------------------------
+
+    async def _keepalive_loop(self):
+        """
+        Periodically send a blank line to keep the BBS session alive.
+        Only sends after login is complete so we don't disrupt the login flow.
+        Interval is set in config.cfg [bot] keepalive_interval.
+        """
+        while self.running and self.connected:
+            await asyncio.sleep(self.keepalive_interval)
+            if self.connected and self.login.logged_in:
+                logger.debug("Sending keepalive ping.")
+                await self.send('\r')
+
+    # -------------------------------------------------------------------------
+    # Connect / Reconnect
+    # -------------------------------------------------------------------------
+
+    async def _connect_once(self) -> bool:
+        """
+        Open one telnet session and run until disconnected.
+        Returns True if we should reconnect, False if shutting down.
+        """
+        logger.info(f"Connecting to {self.host}:{self.port} ...")
+        try:
+            reader, writer = await telnetlib3.open_connection(
+                host     = self.host,
+                port     = self.port,
+                encoding = self.encoding,
+            )
+            self.writer    = writer
+            self.connected = True
+            self.login.reset()
+
+            # Record session start in the database
+            self.session_id = await self.db.log_session_start()
+            logger.info(f"Connected. Session ID: {self.session_id}")
+
+            # Start keepalive as a background task
+            self._keepalive_task = asyncio.create_task(self._keepalive_loop())
+
+            # Read until the connection drops
+            await self._read_loop(reader)
+
+        except ConnectionRefusedError:
+            logger.error(f"Connection refused by {self.host}:{self.port}")
+        except OSError as e:
+            logger.error(f"Network error: {e}")
+        except Exception as e:
+            logger.error(f"Unexpected connection error: {e}")
+        finally:
+            self.connected = False
+            if self._keepalive_task:
+                self._keepalive_task.cancel()
+            if self.session_id:
+                await self.db.log_session_end(self.session_id, "Disconnected")
+                self.session_id = None
+            logger.info("Disconnected.")
+
+        # Return True to trigger a reconnect if we're still supposed to be running
+        return self.running
+
+    async def run(self):
+        """
+        Main run loop. Connects and reconnects automatically until stop() is called.
+        """
+        self.running = True
+        while self.running:
+            should_reconnect = await self._connect_once()
+            if should_reconnect:
+                logger.info(f"Waiting {self.reconnect_delay}s before reconnecting...")
+                await asyncio.sleep(self.reconnect_delay)
+
+    def stop(self):
+        """Signal the bot to stop after the current session ends."""
+        logger.info("Bot stop requested.")
+        self.running = False
+        if self.writer:
+            self.writer.close()
