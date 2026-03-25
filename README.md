@@ -14,6 +14,7 @@ Designed to replace MegaMUD client-based bots with a clean, always-on server pro
 - **Configurable login sequence** — no code changes needed for different BBS systems
 - **In-game telepath command handling** — players telepath `@commands` to the bot
 - **Gossip logging** — all public gossip messages logged to the database
+- **Discord gossip relay** — gossip messages forwarded to a Discord channel via webhook
 - **MySQL/MariaDB logging** — sessions, players, commands, telepaths, gossips
 - **Auto-reconnect** on disconnect with configurable delay
 - **Keepalive pings** to prevent BBS session timeout
@@ -183,6 +184,42 @@ prompt_1 = (N)onstop, (Q)uit, or (C)ontinue?|N
 | `reconnect_delay` | `30` | Seconds to wait before reconnecting after disconnect |
 | `log_level` | `INFO` | Log verbosity: `DEBUG`, `INFO`, `WARNING`, `ERROR` |
 | `discord_link` | | Discord invite URL sent by the `@discord` command |
+| `discord_gossip_webhook` | | Discord webhook URL for gossip relay (leave blank to disable) |
+
+---
+
+## Discord Gossip Relay
+
+The bot can forward all in-game gossip messages to a Discord channel in real time. Each message appears as:
+
+> **PlayerName** gossips: Hello world!
+
+### Step 1 — Create a Webhook in Discord
+
+1. Open your Discord server and go to the channel you want gossips posted in
+2. Click the **gear icon** (Edit Channel) next to the channel name
+3. Go to **Integrations** → **Webhooks** → **New Webhook**
+4. Give it a name (e.g. `MUDBot Gossip`) and click **Copy Webhook URL**
+
+### Step 2 — Add the URL to config.cfg
+
+Open your `config.cfg` and add the webhook URL under `[bot]`:
+
+```ini
+[bot]
+discord_gossip_webhook = https://discord.com/api/webhooks/your-webhook-id/your-webhook-token
+```
+
+Leave it blank or remove the line entirely to disable the relay.
+
+### Step 3 — Restart the bot
+
+```bash
+screen -S mudbot -X quit
+screen -dmS mudbot bash -c 'cd /home/youruser/mudbot && venv/bin/python bot.py --headless >> mudbot.log 2>&1'
+```
+
+That's it — gossips will now appear in Discord as soon as they are said in-game.
 
 ---
 
