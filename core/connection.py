@@ -220,7 +220,7 @@ class BotConnection:
             logger.info(f"Gossip from '{sender}': {message}")
             await self.db.log_gossip(sender, message)
 
-            # Don't relay the bot's own ad gossips to Discord
+            # Don't relay the bot's own gossips to Discord
             if sender.lower() != self.bot_username.lower():
                 await self._send_discord_gossip(sender, message)
             return
