@@ -57,6 +57,13 @@ GOSSIP_PATTERN = re.compile(
     re.IGNORECASE
 )
 
+# Matches the realm entry announcement broadcast when a player logs in.
+# Captures: (player_name)
+REALM_ENTER_PATTERN = re.compile(
+    r'(?<![A-Za-z])([A-Za-z][A-Za-z0-9 ]*?)\s+just entered the Realm\.',
+    re.IGNORECASE
+)
+
 # How long to wait with no new data before flushing the buffer as a prompt.
 # BBS prompts often don't end with a newline, so we flush after a short pause.
 PROMPT_FLUSH_SECONDS = 0.4
@@ -87,14 +94,18 @@ class BotConnection:
         self.keepalive_interval = config.getint('bot', 'keepalive_interval', fallback=120)
         self.reconnect_delay   = config.getint('bot', 'reconnect_delay', fallback=30)
 
-        self.bot_username      = config.get('bbs', 'bot_username')
-        self.discord_link      = config.get('bot', 'discord_link', fallback='')
-        self.gossip_ad_message = config.get('bot', 'gossip_ad_message', fallback='').strip()
+        self.bot_username       = config.get('bbs', 'bot_username')
+        self.discord_link       = config.get('bot', 'discord_link', fallback='')
+        self.gossip_ad_message  = config.get('bot', 'gossip_ad_message', fallback='').strip()
         self.gossip_ad_interval = config.getint('bot', 'gossip_ad_interval', fallback=21600)
+        self.welcome_message    = config.get('bot', 'welcome_message', fallback='').strip()
 
-        # Substitute {discord_link} placeholder in the ad message
+        # Substitute {discord_link} placeholder in the ad and welcome messages at load time.
+        # {username} in the welcome message is substituted at send time (different per player).
         if self.gossip_ad_message:
             self.gossip_ad_message = self.gossip_ad_message.replace('{discord_link}', self.discord_link)
+        if self.welcome_message:
+            self.welcome_message = self.welcome_message.replace('{discord_link}', self.discord_link)
 
         self.login: LoginSequence              = LoginSequence(config)
         self.writer: Optional[telnetlib3.TelnetWriter] = None
@@ -209,6 +220,24 @@ class BotConnection:
             # Don't relay the bot's own ad gossips to Discord
             if sender.lower() != self.bot_username.lower():
                 await self._send_discord_gossip(sender, message)
+            return
+
+        # --- In-game: new player welcome ---
+        realm_match = REALM_ENTER_PATTERN.search(clean)
+        if realm_match and self.welcome_message:
+            username = realm_match.group(1).strip()
+
+            # Never send a welcome message to the bot itself
+            if username.lower() == self.bot_username.lower():
+                return
+
+            should_welcome = await self.db.should_welcome_player(username)
+            if should_welcome:
+                # Brief delay so the message arrives after the player finishes loading in
+                await asyncio.sleep(3)
+                msg = self.welcome_message.replace('{username}', username)
+                await self.send(f"/{username} {msg}\r")
+                logger.info(f"Sent welcome message to new player: {username}")
 
     async def _send_discord_gossip(self, sender: str, message: str):
         """

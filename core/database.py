@@ -11,7 +11,7 @@ Tables created automatically on first run:
   telepaths  - all telepath messages (not just bot commands)
   game_log   - raw parsed game output lines
 
-Version: 2026.03.22 8:00P
+Version: 2026.03.24 8:00P
 Created with Love <3 by Mark Laudenbach in Iowa USA!
 """
 
@@ -104,9 +104,16 @@ class Database:
                             last_alignment     VARCHAR(50),
                             last_lawful_status VARCHAR(50),
                             command_count      INT          DEFAULT 0,
+                            welcomed           TINYINT(1)   NOT NULL DEFAULT 0,
                             INDEX idx_username  (username),
                             INDEX idx_last_seen (last_seen)
                         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+                    """)
+
+                    # Add welcomed column to existing installs that predate this feature
+                    await cur.execute("""
+                        ALTER TABLE players
+                        ADD COLUMN IF NOT EXISTS welcomed TINYINT(1) NOT NULL DEFAULT 0;
                     """)
 
                     # Every bot command received (who, what, when, full raw line)
@@ -271,6 +278,41 @@ class Database:
                         'last_alignment': row[3],
                     }
                 return None
+
+    async def should_welcome_player(self, username: str) -> bool:
+        """
+        Check whether this player should receive a first-time welcome message.
+
+        Inserts the player into the players table if they are new (welcomed=0).
+        If they have not been welcomed yet, marks them as welcomed and returns True.
+        If they have already been welcomed, returns False.
+
+        This ensures the welcome message is sent exactly once per player, ever.
+        """
+        now = datetime.utcnow()
+        async with self.pool.acquire() as conn:
+            async with conn.cursor() as cur:
+                # Insert player if new; if already exists just update last_seen
+                await cur.execute(
+                    """INSERT INTO players (username, first_seen, last_seen, welcomed)
+                       VALUES (%s, %s, %s, 0)
+                       ON DUPLICATE KEY UPDATE last_seen = %s""",
+                    (username, now, now, now)
+                )
+                # Check their welcomed status
+                await cur.execute(
+                    "SELECT welcomed FROM players WHERE username = %s",
+                    (username,)
+                )
+                row = await cur.fetchone()
+                if row and row[0] == 0:
+                    # Mark as welcomed so we never send it again
+                    await cur.execute(
+                        "UPDATE players SET welcomed = 1 WHERE username = %s",
+                        (username,)
+                    )
+                    return True
+                return False
 
     async def log_game_line(self, line: str, line_type: str = 'general'):
         """

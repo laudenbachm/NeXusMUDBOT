@@ -121,3 +121,8 @@ discord_gossip_webhook =
 # Leave gossip_ad_message blank to disable.
 gossip_ad_message = Join our Discord Server Today! {discord_link}
 gossip_ad_interval = 21600
+
+# Welcome message sent once via telepath to new players the first time they enter the realm.
+# Use {username} for the player's name and {discord_link} for the Discord invite link.
+# Leave blank to disable.
+welcome_message = Hi {username}, Welcome to HellaMUD! Type /bot @help for a list of commands and be sure to join us on Discord {discord_link}
