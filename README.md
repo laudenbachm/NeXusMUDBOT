@@ -42,7 +42,7 @@ Designed to replace MegaMUD client-based bots with a clean, always-on server pro
 ### 1. Clone the repo
 
 ```bash
-git clone https://github.com/yourusername/mudbot.git
+git clone https://github.com/laudenbachm/mudbot.git
 cd mudbot
 ```
 
