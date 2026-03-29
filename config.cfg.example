@@ -24,6 +24,11 @@ encoding = cp437
 bot_username = YourBotUsername
 bot_password  = YourBotPassword
 
+# The bot's in-game character name as it appears in gossip (e.g. "Bot gossips: ...").
+# This may differ from bot_username (BBS login). Set this to whatever name
+# the game displays when the bot gossips. Defaults to bot_username if not set.
+bot_char_name = YourBotCharName
+
 
 # -----------------------------------------------------------------------------
 # Game Settings

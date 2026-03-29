@@ -12,12 +12,13 @@ Manages the full lifecycle of the bot's BBS connection:
   - Sends periodic in-game gossip advertisement messages
   - Automatically reconnects after disconnect
 
-Version: 2026.03.24 8:00P
+Version: 2026.03.29 2:00P
 Created with Love <3 by Mark Laudenbach in Iowa USA!
 """
 
 import asyncio
 import logging
+import os
 import re
 from typing import Callable, Optional
 
@@ -95,6 +96,11 @@ class BotConnection:
         self.reconnect_delay   = config.getint('bot', 'reconnect_delay', fallback=30)
 
         self.bot_username       = config.get('bbs', 'bot_username')
+        # bot_char_name is the bot's in-game character name as it appears in gossip
+        # (e.g. "Bot gossips: ..."). May differ from the BBS login username.
+        # Falls back to bot_username if not set.
+        self.bot_char_name      = config.get('bbs', 'bot_char_name',
+                                             fallback=self.bot_username)
         self.discord_link       = config.get('bot', 'discord_link', fallback='')
         self.gossip_ad_message  = config.get('bot', 'gossip_ad_message', fallback='').strip()
         self.gossip_ad_interval = config.getint('bot', 'gossip_ad_interval', fallback=21600)
@@ -220,8 +226,9 @@ class BotConnection:
             logger.info(f"Gossip from '{sender}': {message}")
             await self.db.log_gossip(sender, message)
 
-            # Don't relay the bot's own gossips to Discord
-            if sender.lower() != self.bot_username.lower():
+            # Don't relay the bot's own gossips to Discord.
+            # Filter by bot_char_name — the in-game name shown in "Name gossips: ..."
+            if sender.lower() != self.bot_char_name.lower():
                 await self._send_discord_gossip(sender, message)
             return
 
@@ -310,13 +317,29 @@ class BotConnection:
         """
         Periodically send a blank line to keep the BBS session alive.
         Only sends after login is complete so we don't disrupt the login flow.
+        Also checks for a send_cmd.txt file in the bot directory — if found,
+        sends each line as a raw command and deletes the file. Useful for
+        sending test gossips or admin commands without restarting the bot.
         Interval is set in config.cfg [bot] keepalive_interval.
         """
+        cmd_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'send_cmd.txt')
+        cmd_file = os.path.normpath(cmd_file)
         while self.running and self.connected:
             await asyncio.sleep(self.keepalive_interval)
             if self.connected and self.login.logged_in:
                 logger.debug("Sending keepalive ping.")
                 await self.send('\r')
+                # Check for queued commands from send_cmd.txt
+                if os.path.exists(cmd_file):
+                    try:
+                        with open(cmd_file, 'r') as f:
+                            lines = [l.rstrip('\n') for l in f.readlines() if l.strip()]
+                        os.remove(cmd_file)
+                        for line in lines:
+                            logger.info(f"send_cmd: {line}")
+                            await self.send(f"{line}\r")
+                    except Exception as e:
+                        logger.warning(f"send_cmd.txt error: {e}")
 
     async def _ad_loop(self):
         """
