@@ -1,9 +1,9 @@
 """
-MUDBot - Telnet Connection Manager
+NeXusMUDBOT - Telnet Connection Manager
 Manages the full lifecycle of the bot's BBS connection:
 
   - Async telnet read/write via telnetlib3
-  - Passes raw output (with ANSI) to the TUI for colorful display
+  - Passes raw output (with ANSI) to the web terminal for colorful display
   - Strips ANSI before any text matching or logging
   - Checks always-respond prompts on every received line
   - Drives the login sequence step by step
@@ -82,7 +82,7 @@ PROMPT_FLUSH_SECONDS = 0.4
 class BotConnection:
     """
     Manages one persistent BBS session, with automatic reconnection.
-    Pass an output_callback to receive raw lines for TUI display.
+    Pass an output_callback to receive raw lines for web terminal display.
     """
 
     def __init__(self, config, db, output_callback: Optional[Callable] = None):
@@ -91,7 +91,7 @@ class BotConnection:
             config:           ConfigParser instance loaded from config.cfg.
             db:               Database instance (already connected).
             output_callback:  Optional async function(raw_line: str) called for
-                              each line of output. Used by the TUI to display
+                              each line of output. Used by the web terminal to display
                               game text with ANSI colors intact.
         """
         self.config          = config
@@ -171,7 +171,7 @@ class BotConnection:
           5. If still in login sequence, advance the login steps.
           6. If in-game, watch for telepath bot commands.
         """
-        # Always feed raw output to the TUI so colors display correctly
+        # Always feed raw output to the web terminal so colors display correctly
         if self.output_callback:
             await self.output_callback(raw_line)
 

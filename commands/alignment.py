@@ -1,5 +1,5 @@
 """
-MUDBot - Alignment Commands
+NeXusMUDBOT - Alignment Commands
 Handles player alignment and status changes triggered by in-game telepaths.
 
 Commands handled here:

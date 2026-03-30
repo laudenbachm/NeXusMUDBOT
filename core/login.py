@@ -1,5 +1,5 @@
 """
-MUDBot - Login Sequence Engine
+NeXusMUDBOT - Login Sequence Engine
 Handles the configurable BBS login flow and always-respond prompts.
 
 Two types of prompt handling:

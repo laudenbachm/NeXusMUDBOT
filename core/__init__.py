@@ -1,1 +1,1 @@
-# MUDBot core package
+# NeXusMUDBOT core package

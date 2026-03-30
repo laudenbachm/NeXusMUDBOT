@@ -1,1 +1,0 @@
-# MUDBot ui package

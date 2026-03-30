@@ -1,1 +1,1 @@
-# MUDBot commands package
+# NeXusMUDBOT commands package

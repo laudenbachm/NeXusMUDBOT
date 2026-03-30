@@ -1,5 +1,5 @@
 """
-MUDBot - Text Parser
+NeXusMUDBOT - Text Parser
 Strips ANSI/VT100 escape codes from BBS output so prompt matching
 and logging work on clean plain text regardless of color settings.
 

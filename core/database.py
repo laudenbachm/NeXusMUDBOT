@@ -1,5 +1,5 @@
 """
-MUDBot - Database Layer
+NeXusMUDBOT - Database Layer
 Manages all SQLite logging via aiosqlite. No database server required —
 the database is a single .db file in the bot directory, created automatically
 on first run.

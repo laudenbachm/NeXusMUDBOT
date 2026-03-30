@@ -1,5 +1,5 @@
 """
-MUDBot - Info / Utility Commands
+NeXusMUDBOT - Info / Utility Commands
 Handles informational commands that send data back to players.
 
 Commands handled here:

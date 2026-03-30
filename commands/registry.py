@@ -1,5 +1,5 @@
 """
-MUDBot - Command Registry
+NeXusMUDBOT - Command Registry
 Provides the @command decorator and the dispatch function.
 
 To add a new command:
