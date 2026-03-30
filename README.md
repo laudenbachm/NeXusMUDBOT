@@ -41,7 +41,7 @@ That's it. No Python, no database server, nothing else to install.
 ### Option B — Run from Source
 
 ```bash
-git clone https://github.com/NeXusMUD/NeXusMUDBOT.git
+git clone https://github.com/laudenbachm/NeXusMUDBOT.git
 cd MUDBOT
 pip install -r requirements.txt
 python setup.py          # First-time config wizard
