@@ -12,7 +12,7 @@ Manages the full lifecycle of the bot's BBS connection:
   - Sends periodic in-game gossip advertisement messages
   - Automatically reconnects after disconnect
 
-Version: 2026.03.29 2:00P
+Version: 2026.03.29 11:30P
 Created with Love <3 by Mark Laudenbach in Iowa USA!
 """
 
@@ -22,6 +22,8 @@ import os
 import re
 from typing import Callable, Optional
 
+import ssl
+import certifi
 import aiohttp
 import telnetlib3
 
@@ -55,6 +57,13 @@ TELEPATH_PATTERN = re.compile(
 # Captures: (sender_name, message)
 GOSSIP_PATTERN = re.compile(
     r'(?<![A-Za-z])([A-Za-z][A-Za-z0-9 ]*?)\s+gossips:\s+(.*)',
+    re.IGNORECASE
+)
+
+# Matches public auction messages from any player.
+# Captures: (sender_name, message)
+AUCTION_PATTERN = re.compile(
+    r'(?<![A-Za-z])([A-Za-z][A-Za-z0-9 ]*?)\s+auctions:\s+(.*)',
     re.IGNORECASE
 )
 
@@ -92,6 +101,10 @@ class BotConnection:
         self.host              = config.get('bbs', 'host')
         self.port              = config.getint('bbs', 'port', fallback=23)
         self.encoding          = config.get('bbs', 'encoding', fallback='cp437')
+        # Terminal type reported during TTYPE negotiation. MajorBBS/Worldgroup
+        # sends ANSI color to terminals that identify as 'ansi'. Other values
+        # like 'vt100' (telnetlib3's default) cause the BBS to use plain text.
+        self.terminal_type     = config.get('bbs', 'terminal_type', fallback='ansi')
         self.keepalive_interval = config.getint('bot', 'keepalive_interval', fallback=120)
         self.reconnect_delay   = config.getint('bot', 'reconnect_delay', fallback=30)
 
@@ -229,7 +242,17 @@ class BotConnection:
             # Don't relay the bot's own gossips to Discord.
             # Filter by bot_char_name — the in-game name shown in "Name gossips: ..."
             if sender.lower() != self.bot_char_name.lower():
-                await self._send_discord_gossip(sender, message)
+                await self._send_discord_webhook(f"**{sender}** gossips: {message}")
+            return
+
+        # --- In-game: auction logging ---
+        auction_match = AUCTION_PATTERN.search(clean)
+        if auction_match:
+            sender  = auction_match.group(1).strip()
+            message = auction_match.group(2).strip()
+            logger.info(f"Auction from '{sender}': {message}")
+            await self.db.log_auction(sender, message)
+            await self._send_discord_webhook(f"**{sender}** auctions: {message}")
             return
 
         # --- In-game: new player welcome ---
@@ -249,9 +272,9 @@ class BotConnection:
                 await self.send(f"/{username} {msg}\r")
                 logger.info(f"Sent welcome message to new player: {username}")
 
-    async def _send_discord_gossip(self, sender: str, message: str):
+    async def _send_discord_webhook(self, content: str):
         """
-        Post a gossip message to a Discord channel via webhook.
+        Post a message to the Discord channel via webhook.
         The webhook URL is set in config.cfg [bot] discord_gossip_webhook.
         If the setting is blank or missing, this does nothing.
         """
@@ -259,10 +282,10 @@ class BotConnection:
         if not webhook_url:
             return
 
-        payload = {'content': f'**{sender}** gossips: {message}'}
         try:
+            ssl_ctx = ssl.create_default_context(cafile=certifi.where())
             async with aiohttp.ClientSession() as session:
-                async with session.post(webhook_url, json=payload) as resp:
+                async with session.post(webhook_url, json={'content': content}, ssl=ssl_ctx) as resp:
                     if resp.status not in (200, 204):
                         logger.warning(f"Discord webhook returned status {resp.status}")
         except Exception as e:
@@ -303,6 +326,17 @@ class BotConnection:
             except Exception as e:
                 logger.error(f"Read error: {e}")
                 break
+
+            # Respond to ANSI DSR (Device Status Report) queries immediately.
+            # MajorBBS/Worldgroup sends \x1b[6n during AUTO-SENSING to confirm
+            # the client is an ANSI terminal. It waits for \x1b[row;colR back.
+            # Without a timely response the BBS times out and falls back to plain
+            # text for the rest of the session. Strip it from the buffer so it is
+            # not forwarded to the display.
+            if '\x1b[6n' in buffer:
+                buffer = buffer.replace('\x1b[6n', '')
+                await self.send('\x1b[24;80R')
+                logger.debug("Responded to ANSI DSR query with cursor position report.")
 
             # Process all complete lines (those that end with \\n) right away
             while '\n' in buffer:
@@ -377,6 +411,7 @@ class BotConnection:
                 host     = self.host,
                 port     = self.port,
                 encoding = self.encoding,
+                term     = self.terminal_type,
             )
             self.writer    = writer
             self.connected = True
@@ -401,10 +436,17 @@ class BotConnection:
             logger.error(f"Unexpected connection error: {e}")
         finally:
             self.connected = False
-            if self._keepalive_task:
-                self._keepalive_task.cancel()
-            if self._ad_task:
-                self._ad_task.cancel()
+            # Cancel background tasks and wait for them to finish so the event
+            # loop has no orphaned tasks left when we return.
+            for task in (self._keepalive_task, self._ad_task):
+                if task and not task.done():
+                    task.cancel()
+                    try:
+                        await task
+                    except (asyncio.CancelledError, Exception):
+                        pass
+            self._keepalive_task = None
+            self._ad_task        = None
             if self.session_id:
                 await self.db.log_session_end(self.session_id, "Disconnected")
                 self.session_id = None

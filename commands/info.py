@@ -12,6 +12,7 @@ Created with Love <3 by Mark Laudenbach in Iowa USA!
 """
 
 import logging
+from datetime import datetime
 import commands.registry as cmd_registry
 from commands.registry import command
 
@@ -52,8 +53,9 @@ async def cmd_stats(bot, player: str, args: str):
     stats = await bot.db.get_player_stats(player)
 
     if stats:
-        first_seen  = stats['first_seen'].strftime('%Y-%m-%d')
-        last_seen   = stats['last_seen'].strftime('%Y-%m-%d')
+        # SQLite stores dates as ISO strings — parse before formatting
+        first_seen  = datetime.fromisoformat(stats['first_seen']).strftime('%Y-%m-%d')
+        last_seen   = datetime.fromisoformat(stats['last_seen']).strftime('%Y-%m-%d')
         count       = stats['command_count']
         alignment   = stats['last_alignment'] or 'unknown'
         await bot.send(

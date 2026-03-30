@@ -1,13 +1,13 @@
 # =============================================================================
-# MUDBot Configuration File
-# Version: 2026.03.22 8:00P
+# NeXusMUDBOT Configuration File
+# Version: 2026.03.30 2:30A
 # Created with Love <3 by Mark Laudenbach in Iowa USA!
 #
 # SETUP:
-#   Copy this file to config.cfg and fill in your own values.
+#   Run NeXusMUDBOT-setup.exe to create config.cfg interactively, OR
+#   copy this file to config.cfg and fill in your own values manually.
 #   config.cfg is listed in .gitignore — never commit it (it has passwords).
 #
-# This file controls everything about how the bot connects and behaves.
 # Designed to support any Major BBS / Worldgroup system (MajorMUD, HellaMUD, etc.)
 # =============================================================================
 
@@ -16,18 +16,21 @@
 # BBS Connection Settings
 # -----------------------------------------------------------------------------
 [bbs]
-host     = your-bbs.example.com
-port     = 23
-encoding = cp437
+host          = your-bbs.example.com
+port          = 23
+encoding      = cp437
+
+# Terminal type reported during TTYPE negotiation.
+# Use 'ansi' for full ANSI color on MajorBBS/Worldgroup systems.
+terminal_type = ansi
 
 # Bot account credentials on the BBS
-bot_username = YourBotUsername
+bot_username  = YourBotUsername
 bot_password  = YourBotPassword
 
 # The bot's in-game character name as it appears in gossip (e.g. "Bot gossips: ...").
-# This may differ from bot_username (BBS login). Set this to whatever name
-# the game displays when the bot gossips. Defaults to bot_username if not set.
-bot_char_name = YourBotCharName
+# May differ from bot_username (BBS login). Defaults to bot_username if not set.
+bot_char_name = Bot
 
 
 # -----------------------------------------------------------------------------
@@ -36,7 +39,7 @@ bot_char_name = YourBotCharName
 # and {enter_command} placeholders.
 # -----------------------------------------------------------------------------
 [game]
-name          = YOURGAME
+name          = MajorMUD
 enter_command = E
 
 
@@ -79,8 +82,6 @@ step_4 = [{game_name}]|{enter_command}
 # can pop up multiple times throughout a session.
 #
 # Format:  prompt_N = prompt_text|response
-#
-# Add as many as your BBS needs. They are checked on every single line received.
 # -----------------------------------------------------------------------------
 [always_respond]
 prompt_1 = (N)onstop, (Q)uit, or (C)ontinue?|N
@@ -92,8 +93,8 @@ prompt_1 = (N)onstop, (Q)uit, or (C)ontinue?|N
 # -----------------------------------------------------------------------------
 # Database Settings (SQLite)
 # The database is a single file — no server, username, or password required.
-# It is created automatically on first run in the bot directory as mudbot.db.
-# Uncomment the section below only if you want to store it in a custom location.
+# Created automatically on first run as mudbot.db in the bot directory.
+# Uncomment to store it in a custom location.
 # -----------------------------------------------------------------------------
 # [database]
 # path = mudbot.db
@@ -113,24 +114,22 @@ reconnect_delay = 30
 # Use DEBUG to see every line received/sent (verbose but useful for setup)
 log_level = INFO
 
-# Enable web terminal output (writes webterm.log for the /mudbot/ web page).
-# Set to false if you don't have a web server — saves disk writes.
-web_terminal = true
+# Port for the embedded web terminal. Open http://localhost:PORT/ in any browser
+# to watch the bot live and send commands. Change if 8765 conflicts with another service.
+web_port = 8765
 
 # Discord server invite link (used by the @discord command)
 discord_link = https://discord.gg/your-invite-code
 
-# Discord webhook URL for gossip relay (leave blank to disable)
-# To create a webhook: Discord channel settings -> Integrations -> Webhooks -> New Webhook
+# Discord webhook URL for gossip and auction relay (leave blank to disable).
+# To create: Discord channel settings -> Integrations -> Webhooks -> New Webhook
 discord_gossip_webhook =
 
-# In-game advertisement message gossipped periodically by the bot.
-# Use {discord_link} to insert the discord_link value automatically.
-# Leave gossip_ad_message blank to disable.
+# In-game advertisement gossipped periodically by the bot.
+# Use {discord_link} to insert the discord_link value. Leave blank to disable.
 gossip_ad_message = Join our Discord Server Today! {discord_link}
 gossip_ad_interval = 21600
 
 # Welcome message sent once via telepath to new players the first time they enter the realm.
-# Use {username} for the player's name and {discord_link} for the Discord invite link.
-# Leave blank to disable.
+# Placeholders: {username} {game_name} {discord_link}. Leave blank to disable.
 welcome_message = Hi {username}, Welcome to {game_name}! Type /bot @help for a list of commands and be sure to join us on Discord {discord_link}

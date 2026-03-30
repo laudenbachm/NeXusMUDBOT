@@ -1,5 +1,5 @@
 # =============================================================================
-# MUDBot .gitignore
+# NeXusMUDBOT .gitignore
 # =============================================================================
 
 # Bot configuration — contains real credentials (passwords, DB info)
@@ -10,10 +10,17 @@ config.cfg
 # Copy server.cfg.example to server.cfg and fill in your own values
 server.cfg
 
+# Bot data files — stay with the install, never commit
+mudbot.db
+mudbot.pid
+
 # Bot log files
 *.log
 *.log.bak
 webterm.log
+
+# Windows user directories that may appear alongside the project
+Mark's Documents/
 
 # Python virtual environment
 venv/

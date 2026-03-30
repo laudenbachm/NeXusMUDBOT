@@ -1,40 +1,59 @@
 #!/usr/bin/env python3
 """
-MUDBot - Main Entry Point
+NeXusMUDBOT - Main Entry Point
 Standalone bot for MajorMUD, HellaMUD, and compatible BBS games.
 
 Connects to a BBS via Telnet, navigates the login sequence, enters
 the game, and responds to in-game telepath commands. Logs everything
 to a local SQLite database (mudbot.db) — no database server required.
 
+Both modes start an embedded web terminal on web_port (default 8765).
+Normal mode also opens the system browser automatically.
+Headless mode prints the URL and waits for a manual connection.
+
 Usage:
-    python bot.py                    # Run with live TUI (default)
-    python bot.py --headless         # Run without TUI (log file + stdout)
+    python bot.py                    # Run with web terminal (auto-opens browser)
+    python bot.py --headless         # Run headless (web terminal URL printed to console)
     python bot.py --config mybot.cfg # Use a different config file
 
-Version: 2026.03.29 3:00P
+Version: 2026.03.29 11:30P
 Created with Love <3 by Mark Laudenbach in Iowa USA!
 """
 
 import argparse
 import asyncio
 import logging
+import os
 import sys
 from configparser import RawConfigParser as ConfigParser
 
 from core.database import Database
 from core.connection import BotConnection
 
+# Absolute path to the directory where bot.py (or the compiled exe) lives.
+# When frozen by PyInstaller, sys.executable is the exe path — we use that so
+# config.cfg, logs, and the database always sit next to the executable.
+# When running as a normal script, we use __file__ as usual.
+if getattr(sys, 'frozen', False):
+    BOT_DIR = os.path.dirname(sys.executable)
+else:
+    BOT_DIR = os.path.dirname(os.path.abspath(__file__))
+
 
 # =============================================================================
 # Configuration
 # =============================================================================
 
-def load_config(path: str = 'config.cfg') -> ConfigParser:
+def load_config(path: str = None) -> ConfigParser:
     """
     Load the bot configuration from an INI-style .cfg file.
+    Defaults to config.cfg in the same directory as bot.py so it is always
+    found regardless of the working directory (important on Windows).
     Exits with a clear error if the file cannot be read.
     """
+    if path is None:
+        path = os.path.join(BOT_DIR, 'config.cfg')
+
     config = ConfigParser()
     read   = config.read(path)
 
@@ -54,18 +73,28 @@ def setup_logging(config: ConfigParser):
     Configure logging to write to both mudbot.log and stdout.
     Log level is set in config.cfg [bot] log_level.
     Use DEBUG to see every line sent and received — helpful during initial setup.
+
+    Third-party libraries (aiosqlite, telnetlib3, aiohttp, asyncio) are clamped
+    to WARNING regardless of log_level to prevent them flooding the log with their
+    own internal DEBUG noise. Only mudbot.* loggers follow the configured level.
     """
-    log_level    = config.get('bot', 'log_level', fallback='INFO').upper()
+    log_level     = config.get('bot', 'log_level', fallback='INFO').upper()
     numeric_level = getattr(logging, log_level, logging.INFO)
 
+    log_path = os.path.join(BOT_DIR, 'mudbot.log')
+
+    # Root logger at WARNING so third-party libs stay quiet
     logging.basicConfig(
-        level    = numeric_level,
+        level    = logging.WARNING,
         format   = '%(asctime)s [%(name)s] %(levelname)s: %(message)s',
         handlers = [
-            logging.FileHandler('mudbot.log', encoding='utf-8'),
+            logging.FileHandler(log_path, encoding='utf-8'),
             logging.StreamHandler(sys.stdout),
         ]
     )
+
+    # Our own loggers follow the configured level
+    logging.getLogger('mudbot').setLevel(numeric_level)
 
 
 # =============================================================================
@@ -74,65 +103,55 @@ def setup_logging(config: ConfigParser):
 
 async def run_headless(config: ConfigParser):
     """
-    Run the bot without a TUI. Output is written to mudbot.log and stdout
-    as plain text (ANSI codes stripped). Good for running as a background
-    service or when a full terminal isn't available.
-
-    If web_terminal is enabled in config.cfg [bot], also writes raw ANSI
-    output to webterm.log so the web terminal at /mudbot/ can display it.
-    Set web_terminal = false to skip this (e.g. no web server available).
+    Run the bot headless — no auto-open browser, but the web terminal is still
+    available. The URL is printed to the console so the sysop can connect from
+    any browser on the network. Good for running as a background service on a
+    server where there is no desktop.
     """
-    from core.parser import strip_ansi
+    from web.server import WebTerminalServer
 
-    db  = Database(config)
+    db         = Database(config)
     await db.connect()
 
-    bot = BotConnection(config, db)
+    bot        = BotConnection(config, db)
+    web_server = WebTerminalServer(config, bot, open_browser=False)
 
-    web_terminal = config.getboolean('bot', 'web_terminal', fallback=True)
-
-    if web_terminal:
-        webterm = open('webterm.log', 'a', encoding='utf-8', errors='replace')
-
-        async def print_output(raw_line: str):
-            """Print plain-text output to stdout and raw ANSI to webterm.log."""
-            print(strip_ansi(raw_line), end='', flush=True)
-            webterm.write(raw_line if raw_line.endswith('\n') else raw_line + '\n')
-            webterm.flush()
-    else:
-        webterm = None
-
-        async def print_output(raw_line: str):
-            """Print plain-text output to stdout only (web terminal disabled)."""
-            print(strip_ansi(raw_line), end='', flush=True)
-
-    bot.output_callback = print_output
+    bot.output_callback = web_server.output_callback
 
     try:
+        await web_server.start()
         await bot.run()
     finally:
-        if webterm:
-            webterm.close()
+        bot.stop()               # Signal bot to stop before tearing down the web server
+        await web_server.stop()
         await db.disconnect()
 
 
-async def run_tui(config: ConfigParser):
+async def run_web(config: ConfigParser):
     """
-    Run the bot with the Textual TUI. Game output is displayed with full
-    ANSI colors in a scrollable panel. Press Ctrl+C to quit cleanly.
-    """
-    from ui.tui import MudBotApp
+    Run the bot with an embedded web terminal server.
+    Opens the sysop's default browser automatically to show game output.
+    Multiple browser tabs can connect at once — all see the same feed.
 
-    db  = Database(config)
+    Port is set in config.cfg [bot] web_port (default 8765).
+    """
+    from web.server import WebTerminalServer
+
+    db         = Database(config)
     await db.connect()
 
-    bot = BotConnection(config, db)
-    app = MudBotApp(config, bot)
+    bot        = BotConnection(config, db)
+    web_server = WebTerminalServer(config, bot)
+
+    # Point the bot's output at the web server so it broadcasts to browsers
+    bot.output_callback = web_server.output_callback
 
     try:
-        await app.run_async()
+        await web_server.start()
+        await bot.run()
     finally:
-        bot.stop()
+        bot.stop()               # Signal bot to stop before tearing down the web server
+        await web_server.stop()
         await db.disconnect()
 
 
@@ -142,12 +161,12 @@ async def run_tui(config: ConfigParser):
 
 def main():
     parser = argparse.ArgumentParser(
-        description = 'MUDBot — BBS bot for MajorMUD, HellaMUD, and compatible games.'
+        description = 'NeXusMUDBOT — BBS bot for MajorMUD, HellaMUD, and compatible games.'
     )
     parser.add_argument(
         '--headless',
         action  = 'store_true',
-        help    = 'Run without TUI (plain text output to log and stdout)'
+        help    = 'Run headless — web terminal available but browser is not opened automatically'
     )
     parser.add_argument(
         '--config',
@@ -161,14 +180,14 @@ def main():
 
     log = logging.getLogger('mudbot')
     log.info("=" * 60)
-    log.info("MUDBot starting up.")
+    log.info("NeXusMUDBOT starting up.")
     log.info("Created with Love <3 by Mark Laudenbach in Iowa USA!")
     log.info("=" * 60)
 
     if args.headless:
         asyncio.run(run_headless(config))
     else:
-        asyncio.run(run_tui(config))
+        asyncio.run(run_web(config))
 
 
 if __name__ == '__main__':

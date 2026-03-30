@@ -12,12 +12,13 @@ Tables created automatically on first run:
   gossips    - all public gossip messages from all players
   game_log   - raw parsed game output lines (reserved, not currently written)
 
-Version: 2026.03.29 3:00P
+Version: 2026.03.30 12:00A
 Created with Love <3 by Mark Laudenbach in Iowa USA!
 """
 
 import logging
 import os
+import sys
 from datetime import datetime
 from typing import Optional
 
@@ -25,10 +26,15 @@ import aiosqlite
 
 logger = logging.getLogger('mudbot.database')
 
-# Default database file path — sits alongside bot.py in the bot directory
-_DEFAULT_DB = os.path.normpath(
-    os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'mudbot.db')
-)
+# Default database file path — sits alongside the bot exe / bot.py.
+# When frozen by PyInstaller, __file__ points into _internal/ so we use
+# sys.executable instead to find the directory the exe actually lives in.
+if getattr(sys, 'frozen', False):
+    _BASE_DIR = os.path.dirname(sys.executable)
+else:
+    _BASE_DIR = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+
+_DEFAULT_DB = os.path.join(_BASE_DIR, 'mudbot.db')
 
 
 class Database:
@@ -57,6 +63,7 @@ class Database:
         await self.conn.execute("PRAGMA foreign_keys=ON")
         logger.info(f"SQLite database opened: {self.db_path}")
         await self._create_tables()
+        await self._close_orphaned_sessions()
 
     async def disconnect(self):
         """Close the SQLite connection gracefully."""
@@ -135,6 +142,17 @@ class Database:
             CREATE INDEX IF NOT EXISTS idx_gossips_received
                 ON gossips (received_at);
 
+            CREATE TABLE IF NOT EXISTS auctions (
+                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                received_at TEXT NOT NULL,
+                sender      TEXT NOT NULL,
+                message     TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_auctions_sender
+                ON auctions (sender);
+            CREATE INDEX IF NOT EXISTS idx_auctions_received
+                ON auctions (received_at);
+
             CREATE TABLE IF NOT EXISTS game_log (
                 id        INTEGER PRIMARY KEY AUTOINCREMENT,
                 logged_at TEXT NOT NULL,
@@ -148,6 +166,26 @@ class Database:
         """)
         await self.conn.commit()
         logger.info("Database tables verified.")
+
+    async def _close_orphaned_sessions(self):
+        """
+        Close any sessions left open from a previous hard-kill (e.g. closing
+        the console window). These rows have a connected_at but no disconnected_at,
+        meaning the process was terminated before the finally block could run.
+        """
+        cur = await self.conn.execute(
+            "SELECT COUNT(*) FROM sessions WHERE disconnected_at IS NULL"
+        )
+        row = await cur.fetchone()
+        count = row[0] if row else 0
+        if count:
+            await self.conn.execute(
+                """UPDATE sessions
+                   SET disconnected_at = connected_at, disconnect_reason = 'Terminated'
+                   WHERE disconnected_at IS NULL"""
+            )
+            await self.conn.commit()
+            logger.warning(f"Closed {count} orphaned session(s) from a previous hard-kill.")
 
     # -------------------------------------------------------------------------
     # Logging Methods
@@ -209,6 +247,14 @@ class Database:
         """Log a public gossip message."""
         await self.conn.execute(
             "INSERT INTO gossips (received_at, sender, message) VALUES (?, ?, ?)",
+            (datetime.utcnow().isoformat(), sender, message)
+        )
+        await self.conn.commit()
+
+    async def log_auction(self, sender: str, message: str):
+        """Log a public auction message."""
+        await self.conn.execute(
+            "INSERT INTO auctions (received_at, sender, message) VALUES (?, ?, ?)",
             (datetime.utcnow().isoformat(), sender, message)
         )
         await self.conn.commit()

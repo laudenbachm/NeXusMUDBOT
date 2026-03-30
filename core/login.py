@@ -11,7 +11,7 @@ Two types of prompt handling:
 
 Adding or removing steps requires only a config.cfg change — no code changes.
 
-Version: 2026.03.22 8:00P
+Version: 2026.03.29 6:00P
 Created with Love <3 by Mark Laudenbach in Iowa USA!
 """
 
@@ -96,8 +96,9 @@ class LoginSequence:
 
             prompt, response = value.split('|', 1)
             # Substitute placeholders in BOTH the prompt and the response
-            steps.append((self._substitute(prompt.strip()), self._substitute(response.strip())))
-            logger.debug(f"  Login step {key}: watching for '{prompt.strip()}'")
+            sub_prompt = self._substitute(prompt.strip())
+            steps.append((sub_prompt, self._substitute(response.strip())))
+            logger.debug(f"  Login step {key}: watching for '{sub_prompt}'")
 
         return steps
 

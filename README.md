@@ -1,8 +1,8 @@
-# MUDBot
+# NeXusMUDBOT
 
 A standalone bot for **MajorMUD**, **HellaMUD**, and other games running on The Major BBS / Worldgroup platforms. Connects to your BBS via Telnet, logs in automatically, stays in-game, and responds to player commands sent via in-game telepaths.
 
-Designed to replace MegaMUD client-based bots with a clean, always-on server process that runs headlessly, reconnects automatically, and logs everything to MySQL/MariaDB.
+No Python install required. No database server required. Runs on Windows, Mac, or Linux.
 
 **Created with Love <3 by Mark Laudenbach in Iowa USA!**
 
@@ -10,129 +10,85 @@ Designed to replace MegaMUD client-based bots with a clean, always-on server pro
 
 ## Features
 
-- **Telnet connection** to any Major BBS / Worldgroup server
+- **Telnet connection** to any Major BBS / Worldgroup server with full ANSI color support
 - **Configurable login sequence** — no code changes needed for different BBS systems
 - **In-game telepath command handling** — players telepath `@commands` to the bot
 - **Gossip logging** — all public gossip messages logged to the database
-- **Discord gossip relay** — gossip messages forwarded to a Discord channel via webhook
-- **MySQL/MariaDB logging** — sessions, players, commands, telepaths, gossips
+- **Auction logging** — all public auction messages logged to the database
+- **Discord relay** — gossip and auction messages forwarded to a Discord channel via webhook
+- **SQLite logging** — sessions, players, commands, telepaths, gossips, auctions (single file, zero setup)
 - **Auto-reconnect** on disconnect with configurable delay
 - **Keepalive pings** to prevent BBS session timeout
-- **Live TUI mode** — full ANSI/color display using Textual
-- **Headless mode** — for running as a background service
-- **Extensible plugin system** — add new commands by dropping a file in `commands/`
-- **Windows deployment tools** — upload files and control the server from Windows
+- **Periodic in-game gossip ad** — configurable message posted on a schedule
+- **First-time player welcome** — sends a telepath to new players when they enter the realm
+- **Embedded web terminal** — live ANSI browser terminal, no local client needed
+- **Headless mode** — web terminal still available, no browser auto-open (great for servers)
+- **Orphaned session cleanup** — hard-killed sessions are closed cleanly on next startup
+- **Extensible command system** — add new commands by dropping a file in `commands/`
 
 ---
 
-## Requirements
+## Getting Started
 
-**Server (Linux):**
-- Python 3.10 or newer
-- MySQL or MariaDB (any recent version)
-- `screen` (for background service mode)
+### Option A — Pre-built Executable (recommended)
 
-**Windows deployment machine (optional):**
-- Python 3.10 or newer
-- `paramiko` (`pip install paramiko`)
+1. Download and extract `NeXusMUDBOT.zip`
+2. Run **`NeXusMUDBOT-setup.exe`** to create your `config.cfg`
+3. Run **`NeXusMUDBOT.exe`** — the bot starts and your browser opens automatically
 
----
+That's it. No Python, no database server, nothing else to install.
 
-## Installation
-
-### 1. Clone the repo
+### Option B — Run from Source
 
 ```bash
-git clone https://github.com/laudenbachm/MUDBOT.git
-cd mudbot
-```
-
-### 2. Create a virtual environment and install dependencies
-
-```bash
-python3 -m venv venv
-source venv/bin/activate
+git clone https://github.com/NeXusMUD/NeXusMUDBOT.git
+cd MUDBOT
 pip install -r requirements.txt
-```
-
-### 3. Configure the bot
-
-```bash
-cp config.cfg.example config.cfg
-nano config.cfg
-```
-
-Fill in your BBS connection details, login sequence, and database credentials. See [Configuration](#configuration) below for a full reference.
-
-### 4. Set up the database
-
-Create a MySQL/MariaDB database and user for the bot. The bot will create its own tables on first run — you just need an empty database.
-
-```sql
-CREATE DATABASE mudbot;
-CREATE USER 'mudbot'@'localhost' IDENTIFIED BY 'yourpassword';
-GRANT ALL PRIVILEGES ON mudbot.* TO 'mudbot'@'localhost';
-FLUSH PRIVILEGES;
-```
-
-### 5. Run the bot
-
-```bash
-# With live TUI (ANSI colors, scrollable output)
-python bot.py
-
-# Headless mode (log file + stdout only — good for servers)
-python bot.py --headless
-
-# Use a custom config file
-python bot.py --config mybot.cfg
+python setup.py          # First-time config wizard
+python bot.py            # Normal mode (browser opens automatically)
+python bot.py --headless # Headless mode (URL printed to console)
 ```
 
 ---
 
-## Running as a Background Service
+## Running Modes
 
-The recommended way to run the bot on a Linux server is inside a `screen` session so it persists after you log out.
+| Mode | Command | Browser |
+|------|---------|---------|
+| Normal | `NeXusMUDBOT.exe` | Opens automatically |
+| Headless | `NeXusMUDBOT.exe --headless` | Open manually at `http://localhost:8765/` |
 
-```bash
-# Start in background
-screen -dmS mudbot bash -c 'cd /home/youruser/mudbot && venv/bin/python bot.py --headless >> mudbot.log 2>&1'
+In both modes the web terminal is available. Connect any browser to watch the bot live and send commands.
 
-# Attach to see live output
-screen -r mudbot
+---
 
-# Detach without stopping
-# Press Ctrl+A, then D
+## Web Terminal
 
-# Stop the bot
-screen -S mudbot -X quit
-```
+The embedded web terminal streams live BBS output — full ANSI color, scrollback, command input.
 
-### Autostart on reboot
-
-Add this to your crontab (`crontab -e`) to start the bot automatically after a server reboot:
-
-```
-@reboot sleep 15 && screen -dmS mudbot bash -c 'cd /home/youruser/mudbot && venv/bin/python bot.py --headless >> mudbot.log 2>&1'
-```
-
-The 15-second delay gives the network time to come up before the bot tries to connect.
+- **Normal mode:** opens automatically in your default browser
+- **Headless mode:** connect from any browser to `http://localhost:PORT/`
+- Multiple browser tabs can connect at once — all see the same feed
+- Commands typed in the input bar are forwarded directly to the BBS
+- Port is set in `config.cfg` → `[bot]` → `web_port` (default `8765`)
 
 ---
 
 ## Configuration
 
-All settings live in `config.cfg`. Copy `config.cfg.example` to get started.
+All settings live in `config.cfg`. The setup wizard (`NeXusMUDBOT-setup.exe`) creates this for you.
 
 ### `[bbs]` — Connection Settings
 
 | Key | Description |
 |-----|-------------|
 | `host` | BBS hostname or IP address |
-| `port` | Telnet port (usually 23) |
+| `port` | Telnet port (usually `23`) |
 | `encoding` | Character encoding (usually `cp437` for BBS systems) |
+| `terminal_type` | Terminal type reported during negotiation (use `ansi` for ANSI color) |
 | `bot_username` | Username the bot logs in with |
 | `bot_password` | Password for that account |
+| `bot_char_name` | In-game character name as shown in gossip (may differ from login name) |
 
 ### `[game]` — Game Settings
 
@@ -143,7 +99,7 @@ All settings live in `config.cfg`. Copy `config.cfg.example` to get started.
 
 ### `[login_sequence]` — Login Steps
 
-Define each step of the BBS login flow as `step_N = prompt_text|response`. Steps are matched in order — when the bot sees `prompt_text` in a line, it sends `response` and advances to the next step.
+Define each step of the BBS login flow as `step_N = prompt_text|response`. Steps are matched in order — when the bot sees `prompt_text` it sends `response` and advances.
 
 Available placeholders: `{username}`, `{password}`, `{game_name}`, `{enter_command}`
 
@@ -155,26 +111,14 @@ step_3 = for help, or X to Exit|/go {game_name}
 step_4 = [{game_name}]|{enter_command}
 ```
 
-Add as many steps as your BBS needs. No code changes required.
-
 ### `[always_respond]` — Persistent Prompts
 
-These prompts are answered every time they appear, anywhere in the session. Use this for prompts like `(N)onstop, (Q)uit, or (C)ontinue?` that can pop up multiple times.
+These prompts are answered every time they appear anywhere in the session — perfect for `(N)onstop, (Q)uit, or (C)ontinue?` which can appear repeatedly.
 
 ```ini
 [always_respond]
 prompt_1 = (N)onstop, (Q)uit, or (C)ontinue?|N
 ```
-
-### `[database]` — MySQL/MariaDB
-
-| Key | Description |
-|-----|-------------|
-| `host` | Database hostname (usually `localhost`) |
-| `port` | Database port (usually `3306`) |
-| `database` | Database name |
-| `username` | Database user |
-| `password` | Database password |
 
 ### `[bot]` — Bot Behavior
 
@@ -183,49 +127,48 @@ prompt_1 = (N)onstop, (Q)uit, or (C)ontinue?|N
 | `keepalive_interval` | `120` | Seconds between keepalive pings |
 | `reconnect_delay` | `30` | Seconds to wait before reconnecting after disconnect |
 | `log_level` | `INFO` | Log verbosity: `DEBUG`, `INFO`, `WARNING`, `ERROR` |
+| `web_port` | `8765` | Port for the embedded web terminal |
 | `discord_link` | | Discord invite URL sent by the `@discord` command |
-| `discord_gossip_webhook` | | Discord webhook URL for gossip relay (leave blank to disable) |
+| `discord_gossip_webhook` | | Discord webhook URL for gossip/auction relay (leave blank to disable) |
+| `gossip_ad_message` | | Message to gossip periodically in-game (leave blank to disable) |
+| `gossip_ad_interval` | `21600` | Seconds between gossip ads (default 6 hours) |
+| `welcome_message` | | Telepath sent to first-time players (leave blank to disable) |
+
+Placeholders available in `gossip_ad_message` and `welcome_message`:
+
+| Placeholder | Resolves to |
+|---|---|
+| `{username}` | Player's name (welcome message only, substituted per player) |
+| `{discord_link}` | `[bot]` `discord_link` value |
+| `{game_name}` | `[game]` `name` value |
 
 ---
 
-## Discord Gossip Relay
+## Discord Relay
 
-The bot can forward all in-game gossip messages to a Discord channel in real time. Each message appears as:
+The bot forwards gossip and auction messages to a Discord channel in real time:
 
 > **PlayerName** gossips: Hello world!
+> **PlayerName** auctions: WTS Dragon Armor 50k
 
-### Step 1 — Create a Webhook in Discord
+### Setup
 
-1. Open your Discord server and go to the channel you want gossips posted in
-2. Click the **gear icon** (Edit Channel) next to the channel name
-3. Go to **Integrations** → **Webhooks** → **New Webhook**
-4. Give it a name (e.g. `MUDBot Gossip`) and click **Copy Webhook URL**
-
-### Step 2 — Add the URL to config.cfg
-
-Open your `config.cfg` and add the webhook URL under `[bot]`:
+1. In Discord, go to your channel → **Edit Channel** → **Integrations** → **Webhooks** → **New Webhook**
+2. Copy the Webhook URL
+3. Add it to `config.cfg`:
 
 ```ini
 [bot]
-discord_gossip_webhook = https://discord.com/api/webhooks/your-webhook-id/your-webhook-token
+discord_gossip_webhook = https://discord.com/api/webhooks/your-id/your-token
 ```
 
-Leave it blank or remove the line entirely to disable the relay.
-
-### Step 3 — Restart the bot
-
-```bash
-screen -S mudbot -X quit
-screen -dmS mudbot bash -c 'cd /home/youruser/mudbot && venv/bin/python bot.py --headless >> mudbot.log 2>&1'
-```
-
-That's it — gossips will now appear in Discord as soon as they are said in-game.
+The bot's own gossips (including ad messages) are filtered out automatically — only player messages are relayed.
 
 ---
 
 ## Commands
 
-Players send commands to the bot by telepathying `@command` in-game.
+Players send commands by telepathying `@command` to the bot in-game.
 
 | Command | What it does |
 |---------|--------------|
@@ -246,10 +189,7 @@ Unknown commands receive: `INVALID COMMAND — for a list of commands type @help
 
 ## Adding New Commands
 
-The command system uses a decorator-based plugin architecture. To add a new command:
-
-1. Create a new `.py` file in the `commands/` directory (or add to an existing one)
-2. Import the `@command` decorator and define your handler:
+Create a `.py` file in `commands/` and import it in `core/connection.py`:
 
 ```python
 from commands.registry import command
@@ -264,91 +204,71 @@ async def cmd_mycommand(bot, player: str, args: str):
     logger.info(f"Ran @mycommand for {player}")
 ```
 
-3. Import your module in `core/connection.py` (look for the "Load command modules" section):
+Then in `core/connection.py`, add one import line in the "Load command modules" section:
 
 ```python
 import commands.mycommands  # noqa: F401 - registers @mycommand
 ```
 
-That's it. No other changes needed.
-
 ---
 
-## Database Tables
+## Database
 
-Tables are created automatically on first run.
+SQLite — a single `mudbot.db` file in the same folder as the executable. Created automatically on first run. No server, no credentials, no setup.
 
 | Table | Description |
 |-------|-------------|
 | `sessions` | Bot connect/disconnect times and reasons |
-| `players` | Every player seen, with alignment, command count, first/last seen |
+| `players` | Every player seen — alignment, command count, first/last seen, welcomed flag |
 | `commands` | Every bot command received (who, what, when, raw line) |
 | `telepaths` | All telepath messages (not just bot commands) |
-| `gossips` | All public gossip messages from all players |
+| `gossips` | All public gossip messages |
+| `auctions` | All public auction messages |
 | `game_log` | Reserved for future use |
+
+Sessions left open by a hard-kill (window X'd) are automatically closed as `Terminated` on the next startup.
 
 ---
 
-## Windows Deployment Tools
+## Building from Source
 
-If you develop on Windows, these scripts let you deploy and control the bot remotely using SSH/SFTP via [paramiko](https://www.paramiko.org/).
-
-### Setup
+Requires Python 3.10+ and PyInstaller:
 
 ```bash
-pip install paramiko
-cp server.cfg.example server.cfg
-# Edit server.cfg with your SSH credentials
+pip install pyinstaller
+pyinstaller nexusmudbot.spec --noconfirm
 ```
 
-### Scripts
-
-| Script | Description |
-|--------|-------------|
-| `deploy.py` | Upload all bot files and install dependencies (first deploy) |
-| `deploy_files.py` | Upload specific files only: `python deploy_files.py core/connection.py` |
-| `start_bot.py` | Kill old bot, upload latest files, restart in screen session |
-| `watch_log.py` | Stream the live bot log to your terminal |
-| `install_autostart.py` | Install `@reboot` crontab entry for auto-start |
-| `server_setup.py` | First-time server setup (create venv, install dependencies) |
-| `test_run.py` | Run bot for 60 seconds and capture output (startup verification) |
+Output is in `dist/NeXusMUDBOT/`. Zip that folder for distribution.
 
 ---
 
 ## File Structure
 
 ```
-mudbot/
-├── bot.py                  # Entry point (--headless flag available)
+NeXusMUDBOT/
+├── bot.py                  # Entry point
+├── setup.py                # First-time setup wizard
 ├── config.cfg              # Your config (not committed — see config.cfg.example)
-├── config.cfg.example      # Config template — copy this to get started
-├── server.cfg              # SSH deployment credentials (not committed)
-├── server.cfg.example      # Deployment credentials template
+├── config.cfg.example      # Config template
 ├── requirements.txt        # Python dependencies
-├── .gitignore
+├── nexusmudbot.spec        # PyInstaller build spec
 │
 ├── core/
-│   ├── connection.py       # Async telnet, reconnect, keepalive, command dispatch
-│   ├── login.py            # Configurable login sequence engine
+│   ├── connection.py       # Telnet, reconnect, keepalive, telepath/gossip/auction
+│   │                       #   dispatch, Discord relay, ad loop, welcome message
+│   ├── login.py            # Configurable login sequence + always-respond engine
 │   ├── parser.py           # ANSI + control character stripping
-│   └── database.py         # MySQL/MariaDB logging layer
+│   └── database.py         # SQLite logging layer (aiosqlite)
 │
 ├── commands/
 │   ├── registry.py         # @command decorator and dispatch system
 │   ├── alignment.py        # @saint @good @neutral @evil @retrain @lawful @unlawful
 │   └── info.py             # @discord @help @stats
 │
-├── ui/
-│   └── tui.py              # Textual TUI (live ANSI display)
-│
-└── (Windows deployment tools)
-    ├── deploy.py
-    ├── deploy_files.py
-    ├── start_bot.py
-    ├── watch_log.py
-    ├── install_autostart.py
-    ├── server_setup.py
-    └── test_run.py
+└── web/
+    ├── server.py           # Embedded aiohttp WebSocket server
+    └── terminal.html       # xterm.js browser terminal
 ```
 
 ---

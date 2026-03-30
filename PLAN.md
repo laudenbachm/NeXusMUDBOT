@@ -1,72 +1,75 @@
-# MUDBot v2 — Development Plan
+# NeXusMUDBOT — Development Plan
 
-Version 2 focuses on making MUDBot accessible to sysops of all skill levels:
+Version 2 focused on making NeXusMUDBOT accessible to sysops of all skill levels:
 no MySQL, no Python install required, runs on Windows, guided setup wizard.
 
 ---
 
-## Phase 1 — SQLite (replace MySQL/MariaDB) ✅ IN PROGRESS
-**Goal:** Eliminate the database server requirement entirely.
+## Phase 1 — SQLite (replace MySQL/MariaDB) ✅ COMPLETE
 
-- Replace `core/database.py` with SQLite using Python's built-in `sqlite3` (async via `aiosqlite`)
-- Single `.db` file lives in the bot directory — zero install, zero configuration
-- Schema stays the same: sessions, players, commands, telepaths, gossips
-- Remove `[database]` section from config.cfg — no longer needed
-- Swap `aiomysql` → `aiosqlite` in requirements.txt
-- Update config.cfg.example
-
----
-
-## Phase 2 — Web Terminal Toggle
-**Goal:** Make the web terminal optional for sysops without a web server.
-
-- Add `web_terminal = true` to `[bot]` in config.cfg (defaults true — backwards compatible)
-- Bot skips writing `webterm.log` when disabled
-- Setup wizard asks about this with a note that PHP + web server is required
+- Rewrote `core/database.py` to use `aiosqlite` (async SQLite)
+- Single `mudbot.db` file in bot directory — zero install, zero config
+- Schema: sessions, players, commands, telepaths, gossips, auctions, game_log
+- Removed `[database]` MySQL section from config.cfg
+- Swapped `aiomysql` → `aiosqlite` in requirements.txt
+- Added orphaned session cleanup on startup (handles hard-kill / window X)
 
 ---
 
-## Phase 3 — Setup Wizard
-**Goal:** Friendly first-run experience for non-technical sysops.
+## Phase 2 — Web Terminal ✅ COMPLETE
 
-- `setup.py` — interactive config builder, walks through every setting
-- Shows current/default in brackets — press Enter to keep, type to change
-- Live telnet reachability test for BBS host:port before saving
-- Detects existing config.cfg — offers to reconfigure or skip
-- `--skip` flag and Ctrl+C exit cleanly without writing partial config
-- Sections: BBS, Game, Login Sequence, Bot Behavior, Discord, Web Terminal
-
----
-
-## Phase 4 — Windows Support
-**Goal:** First-class Windows compatibility.
-
-- Audit and remove all Linux-specific code paths
-- Windows autostart via Task Scheduler (replaces crontab)
-- Update `install_autostart.py` to detect OS and do the right thing
-- Update README with Windows setup instructions
-- Verify TUI works in Windows Terminal
+- Replaced Textual TUI with embedded aiohttp WebSocket server + xterm.js browser terminal
+- Full ANSI color via binary WebSocket frames
+- Agave monospace font, auto-scaling with 80-column minimum enforcement (fitTerminal())
+- ANSI DSR auto-sensing response (`\x1b[6n` → `\x1b[24;80R`)
+- Favicon served from `web/favicon.ico`
+- Both normal and headless modes run the web terminal
+- Clean shutdown: WebSocket clients closed, background tasks awaited before exit
 
 ---
 
-## Phase 5 — PyInstaller Packaging (.exe / binary)
-**Goal:** Zero-install distribution for end users.
+## Phase 3 — Setup Wizard ✅ COMPLETE
 
-- PyInstaller spec file for single-file build
-- Windows: `mudbot.exe` — double-click for TUI, or `mudbot.exe --headless`
-- Linux: single binary for server deployment
-- config.cfg stays external so users can still edit it
-- Build instructions added to README
+- `setup.py` / `NeXusMUDBOT-setup.exe` — interactive config builder
+- Asks for `web_port` (replaced old PHP `web_terminal` toggle)
+- Live telnet reachability test, Ctrl+C safe, preserves existing config values
 
 ---
 
-## Future Ideas (post-v2)
-- Web dashboard (PHP reads SQLite — sessions, players, commands, gossips)
+## Phase 4 — Windows Support ✅ COMPLETE
+
+- asyncio IocpProactor (Windows IOCP) — no event loop policy hacks needed
+- PyInstaller frozen exe path handling (`sys.executable`, `sys._MEIPASS`)
+- All Linux-specific code removed
+- Tested on Windows 11
+
+---
+
+## Phase 5 — PyInstaller Packaging ✅ COMPLETE
+
+- `nexusmudbot.spec` builds two executables:
+  - `NeXusMUDBOT.exe` — main bot (normal + headless modes)
+  - `NeXusMUDBOT-setup.exe` — first-time setup wizard
+- `terminal.html` and `favicon.ico` bundled via `BOT_DATAS`
+- Output: `dist/NeXusMUDBOT/` folder (~15MB zipped)
+
+---
+
+## Deferred / Known Issues
+
+- **Cursor position after HP prompt**: `[HP=35]:` — cursor drops to a new line in the
+  web terminal instead of sitting inline after the colon (as it does in a real terminal).
+  Likely a prompt-flush / line ending issue in `_read_loop` or `output_callback`.
+  Deferred by user.
+
+---
+
+## Future Ideas
+
+- Web dashboard (reads SQLite — sessions, players, commands, gossips, auctions)
 - Discord → MUD relay (two-way, not just MUD → Discord)
 - Permission/deny system per player
+- Multi-MUD support — single process manages multiple BBS connections with shared
+  command registry and cross-MUD chat relay (HellaMUD + NeXusMUD on PlayPenBBS)
 - Plugin marketplace for community commands
-- **Multi-MUD support:** Single bot process manages multiple BBS connections with a
-  shared command registry and cross-MUD chat relay. One config per MUD. Designed
-  for running HellaMUD and NeXusMUD side by side on PlayPenBBS.
-- **Auction chat:** Capture and log auction channel messages, optional Discord relay.
-  Same pattern as gossip. Planned after multi-MUD work.
+- Systemd unit file for clean Linux service deployment

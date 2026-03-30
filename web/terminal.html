@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>NeXusMUDBOT Terminal</title>
+    <link rel="shortcut icon" href="/favicon.ico" type="image/x-icon" />
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/xterm@5.3.0/css/xterm.css" />
+    <style>
+        @font-face {
+            font-family: 'Agave';
+            src: url('https://cdn.jsdelivr.net/gh/blobject/agave/src/agave-r.ttf') format('truetype');
+            font-weight: normal;
+            font-style: normal;
+        }
+        @font-face {
+            font-family: 'Agave';
+            src: url('https://cdn.jsdelivr.net/gh/blobject/agave/src/agave-b.ttf') format('truetype');
+            font-weight: bold;
+            font-style: normal;
+        }
+
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+
+        html, body {
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background: #111;
+            color: #ccc;
+            font-family: 'Agave', 'Courier New', Courier, monospace;
+        }
+
+        /*
+         * Absolute layout with fixed pixel heights.
+         * Every element has an exact, unambiguous position.
+         * terminal-wrap = viewport height minus the chrome above and below it.
+         *
+         * TOP_H    = 32px  (#top-bar)
+         * INPUT_H  = 44px  (#input-row)
+         * FOOTER_H = 16px  (#footer)
+         * TOTAL_CHROME = 92px  <-- must match JS CHROME_H constant
+         */
+        #top-bar {
+            position: absolute;
+            top: 0; left: 0; right: 0;
+            height: 32px;
+            display: flex;
+            align-items: center;
+            gap: 16px;
+            padding: 0 10px;
+            background: #0a0a0a;
+            border-bottom: 1px solid #003300;
+            z-index: 10;
+        }
+        #top-bar h1 {
+            color: #00cc00;
+            font-size: 0.8rem;
+            letter-spacing: 3px;
+            text-transform: uppercase;
+            white-space: nowrap;
+        }
+        #status-bar {
+            font-size: 0.68rem;
+            padding: 1px 8px;
+            border-radius: 2px;
+            white-space: nowrap;
+        }
+        #status-bar.connecting   { color: #888;    background: #1a1a1a; }
+        #status-bar.connected    { color: #00cc00; background: #001a00; }
+        #status-bar.disconnected { color: #cc0000; background: #1a0000; }
+
+        /* Terminal occupies the exact space between top-bar and input-row */
+        #terminal-wrap {
+            position: absolute;
+            top:    32px;               /* below top-bar */
+            bottom: 60px;               /* above input-row (44) + footer (16) */
+            left:   0;
+            right:  0;
+            overflow: hidden;
+            background: #000;
+            border-left:  2px solid #003300;
+            border-right: 2px solid #003300;
+        }
+
+        /* xterm.js must fill the wrap exactly so FitAddon measures the right height */
+        #terminal,
+        #terminal .xterm,
+        #terminal .xterm-viewport,
+        #terminal .xterm-screen {
+            width:  100% !important;
+            height: 100% !important;
+        }
+
+        #input-row {
+            position: absolute;
+            bottom: 16px; left: 0; right: 0;
+            height: 44px;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            padding: 0 6px;
+            background: #0a0a0a;
+            border-top: 1px solid #003300;
+            z-index: 10;
+        }
+        #cmd-input {
+            flex: 1;
+            height: 30px;
+            background: #000;
+            color: #00ff00;
+            border: 1px solid #004400;
+            padding: 0 10px;
+            font-family: 'Agave', 'Courier New', Courier, monospace;
+            font-size: 14px;
+            outline: none;
+            caret-color: #00ff00;
+        }
+        #cmd-input:focus        { border-color: #00aa00; }
+        #cmd-input::placeholder { color: #334; }
+
+        #send-btn {
+            height: 30px;
+            background: #002200;
+            color: #00cc00;
+            border: 1px solid #004400;
+            padding: 0 18px;
+            cursor: pointer;
+            font-family: 'Agave', 'Courier New', Courier, monospace;
+            font-size: 13px;
+            letter-spacing: 1px;
+            white-space: nowrap;
+        }
+        #send-btn:hover  { background: #003300; border-color: #00aa00; }
+        #send-btn:active { background: #004400; }
+
+        #footer {
+            position: absolute;
+            bottom: 0; left: 0; right: 0;
+            height: 16px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 0.58rem;
+            color: #222;
+            background: #0a0a0a;
+        }
+    </style>
+</head>
+<body>
+    <div id="top-bar">
+        <h1>NeXusMUDBOT</h1>
+        <div id="status-bar" class="connecting">Connecting...</div>
+    </div>
+    <div id="terminal-wrap">
+        <div id="terminal"></div>
+    </div>
+    <div id="input-row">
+        <input type="text" id="cmd-input"
+            placeholder="Type a BBS command and press Enter..."
+            autocomplete="off" spellcheck="false" />
+        <button id="send-btn">SEND</button>
+    </div>
+    <div id="footer">Created with Love &lt;3&gt; by Mark Laudenbach in Iowa USA!</div>
+
+    <script src="https://cdn.jsdelivr.net/npm/xterm@5.3.0/lib/xterm.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/xterm-addon-fit@0.8.0/lib/xterm-addon-fit.js"></script>
+    <script>
+    (function () {
+        'use strict';
+
+        // Must match CSS: top-bar(32) + input-row(44) + footer(16) = 92
+        var CHROME_H = 92;
+
+        var statusEl = document.getElementById('status-bar');
+        var inputEl  = document.getElementById('cmd-input');
+        var sendBtn  = document.getElementById('send-btn');
+        var wrap     = document.getElementById('terminal-wrap');
+
+        var term, fitAddon;
+        var termOpen    = false;
+        var pendingData = [];
+        var ws, retries = 0, retryTimer;
+
+        // -----------------------------------------------------------------------
+        // Open terminal once, after fonts load and layout is stable.
+        // Two rAF calls ensure the browser has fully painted the absolute layout
+        // before we measure wrap dimensions for FitAddon.
+        // -----------------------------------------------------------------------
+        // -----------------------------------------------------------------------
+        // fitTerminal — sets font size then fits.
+        // After fitting, if FitAddon gave us fewer than 80 columns (Agave's
+        // actual cell width is slightly wider than the 0.55 estimate), we
+        // step the font size down one pixel at a time until cols >= 80.
+        // This prevents BBS 80-column lines from wrapping inside the terminal.
+        // -----------------------------------------------------------------------
+        function fitTerminal() {
+            var fontSize = Math.max(12, Math.min(32,
+                               Math.floor(wrap.clientWidth / (80 * 0.55))));
+            term.options.fontSize = fontSize;
+            fitAddon.fit();
+            while (term.cols < 80 && term.options.fontSize > 8) {
+                term.options.fontSize -= 1;
+                fitAddon.fit();
+            }
+        }
+
+        document.fonts.ready.then(function () {
+            requestAnimationFrame(function () {
+                requestAnimationFrame(function () {
+                    term = new Terminal({
+                        theme: {
+                            background:    '#000000', foreground:    '#cccccc',
+                            cursor:        '#00ff00', cursorAccent:  '#000000',
+                            black:         '#000000', red:           '#aa0000',
+                            green:         '#00aa00', yellow:        '#aa5500',
+                            blue:          '#0000aa', magenta:       '#aa00aa',
+                            cyan:          '#00aaaa', white:         '#aaaaaa',
+                            brightBlack:   '#555555', brightRed:     '#ff5555',
+                            brightGreen:   '#55ff55', brightYellow:  '#ffff55',
+                            brightBlue:    '#5555ff', brightMagenta: '#ff55ff',
+                            brightCyan:    '#55ffff', brightWhite:   '#ffffff',
+                        },
+                        fontFamily:   "'Agave', 'Courier New', Courier, monospace",
+                        fontSize:      16,
+                        scrollback:    500,
+                        disableStdin:  true,
+                        cursorStyle:   'block',
+                        cursorBlink:   false,
+                    });
+
+                    fitAddon = new FitAddon.FitAddon();
+                    term.loadAddon(fitAddon);
+                    term.open(document.getElementById('terminal'));
+                    fitTerminal();
+
+                    termOpen = true;
+                    pendingData.forEach(function (buf) { term.write(new Uint8Array(buf)); });
+                    pendingData = [];
+                });
+            });
+        });
+
+        // -----------------------------------------------------------------------
+        // Resize — debounced, re-fits with 80-column enforcement
+        // -----------------------------------------------------------------------
+        var resizeTimer;
+        window.addEventListener('resize', function () {
+            clearTimeout(resizeTimer);
+            resizeTimer = setTimeout(function () {
+                if (!termOpen) return;
+                fitTerminal();
+            }, 200);
+        });
+
+        // -----------------------------------------------------------------------
+        // WebSocket
+        // -----------------------------------------------------------------------
+        var WS_URL      = 'ws://' + location.host + '/ws';
+        var MAX_RETRIES = 10;
+
+        function setStatus(text, cls) {
+            statusEl.textContent = text;
+            statusEl.className   = cls;
+        }
+
+        function connect() {
+            clearTimeout(retryTimer);
+            setStatus('Connecting...', 'connecting');
+            ws = new WebSocket(WS_URL);
+            ws.binaryType = 'arraybuffer';
+
+            ws.onopen = function () {
+                retries = 0;
+                setStatus('Connected  |  ' + location.host + '  |  Ctrl+F5 to clear', 'connected');
+                inputEl.focus();
+            };
+            ws.onclose = function () {
+                if (retries < MAX_RETRIES) {
+                    retries++;
+                    var wait = Math.min(retries * 2, 15);
+                    setStatus('Disconnected — reconnecting in ' + wait + 's (' + retries + '/' + MAX_RETRIES + ')', 'disconnected');
+                    retryTimer = setTimeout(connect, wait * 1000);
+                } else {
+                    setStatus('Disconnected — refresh to retry', 'disconnected');
+                }
+            };
+            ws.onerror = function () {};
+            ws.onmessage = function (e) {
+                if (termOpen) { term.write(new Uint8Array(e.data)); }
+                else          { pendingData.push(e.data); }
+            };
+        }
+
+        // -----------------------------------------------------------------------
+        // Send
+        // -----------------------------------------------------------------------
+        function sendCommand() {
+            var text = inputEl.value.trim();
+            if (!text) return;
+            if (!ws || ws.readyState !== WebSocket.OPEN) {
+                if (termOpen) term.write('\r\n\x1b[31mNot connected.\x1b[0m\r\n');
+                return;
+            }
+            if (termOpen) term.write('\r\n\x1b[32m> ' + text + '\x1b[0m\r\n');
+            ws.send(text);
+            inputEl.value = '';
+        }
+
+        inputEl.addEventListener('keydown', function (e) { if (e.key === 'Enter') sendCommand(); });
+        sendBtn.addEventListener('click', sendCommand);
+        document.addEventListener('keydown', function (e) {
+            if (e.ctrlKey && e.key === 'F5') { e.preventDefault(); if (termOpen) term.clear(); }
+        });
+
+        connect();
+    })();
+    </script>
+</body>
+</html>
