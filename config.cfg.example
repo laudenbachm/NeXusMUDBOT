@@ -90,14 +90,13 @@ prompt_1 = (N)onstop, (Q)uit, or (C)ontinue?|N
 
 
 # -----------------------------------------------------------------------------
-# Database Settings (MySQL / MariaDB)
+# Database Settings (SQLite)
+# The database is a single file — no server, username, or password required.
+# It is created automatically on first run in the bot directory as mudbot.db.
+# Uncomment the section below only if you want to store it in a custom location.
 # -----------------------------------------------------------------------------
-[database]
-host     = localhost
-port     = 3306
-database = your_database_name
-username = your_db_user
-password = your_db_password
+# [database]
+# path = mudbot.db
 
 
 # -----------------------------------------------------------------------------
@@ -113,6 +112,10 @@ reconnect_delay = 30
 # Log level: DEBUG, INFO, WARNING, ERROR
 # Use DEBUG to see every line received/sent (verbose but useful for setup)
 log_level = INFO
+
+# Enable web terminal output (writes webterm.log for the /mudbot/ web page).
+# Set to false if you don't have a web server — saves disk writes.
+web_terminal = true
 
 # Discord server invite link (used by the @discord command)
 discord_link = https://discord.gg/your-invite-code

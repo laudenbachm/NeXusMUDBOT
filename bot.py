@@ -5,14 +5,14 @@ Standalone bot for MajorMUD, HellaMUD, and compatible BBS games.
 
 Connects to a BBS via Telnet, navigates the login sequence, enters
 the game, and responds to in-game telepath commands. Logs everything
-to MySQL/MariaDB for future web display and stats.
+to a local SQLite database (mudbot.db) — no database server required.
 
 Usage:
     python bot.py                    # Run with live TUI (default)
     python bot.py --headless         # Run without TUI (log file + stdout)
     python bot.py --config mybot.cfg # Use a different config file
 
-Version: 2026.03.22 8:00P
+Version: 2026.03.29 3:00P
 Created with Love <3 by Mark Laudenbach in Iowa USA!
 """
 
@@ -78,8 +78,9 @@ async def run_headless(config: ConfigParser):
     as plain text (ANSI codes stripped). Good for running as a background
     service or when a full terminal isn't available.
 
-    Also writes raw game output (ANSI codes intact) to webterm.log so the
-    web terminal at /mudbot/ can display it with full colors.
+    If web_terminal is enabled in config.cfg [bot], also writes raw ANSI
+    output to webterm.log so the web terminal at /mudbot/ can display it.
+    Set web_terminal = false to skip this (e.g. no web server available).
     """
     from core.parser import strip_ansi
 
@@ -88,21 +89,30 @@ async def run_headless(config: ConfigParser):
 
     bot = BotConnection(config, db)
 
-    # Open webterm.log for the web terminal — raw ANSI output, one line per entry
-    webterm = open('webterm.log', 'a', encoding='utf-8', errors='replace')
+    web_terminal = config.getboolean('bot', 'web_terminal', fallback=True)
 
-    async def print_output(raw_line: str):
-        """Print plain-text game output to stdout and raw ANSI to webterm.log."""
-        print(strip_ansi(raw_line), end='', flush=True)
-        webterm.write(raw_line if raw_line.endswith('\n') else raw_line + '\n')
-        webterm.flush()
+    if web_terminal:
+        webterm = open('webterm.log', 'a', encoding='utf-8', errors='replace')
+
+        async def print_output(raw_line: str):
+            """Print plain-text output to stdout and raw ANSI to webterm.log."""
+            print(strip_ansi(raw_line), end='', flush=True)
+            webterm.write(raw_line if raw_line.endswith('\n') else raw_line + '\n')
+            webterm.flush()
+    else:
+        webterm = None
+
+        async def print_output(raw_line: str):
+            """Print plain-text output to stdout only (web terminal disabled)."""
+            print(strip_ansi(raw_line), end='', flush=True)
 
     bot.output_callback = print_output
 
     try:
         await bot.run()
     finally:
-        webterm.close()
+        if webterm:
+            webterm.close()
         await db.disconnect()
 
 

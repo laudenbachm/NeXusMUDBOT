@@ -1,68 +1,68 @@
 """
 MUDBot - Database Layer
-Manages all MySQL/MariaDB logging. Logs everything from day one so
-future features (PHP web display, stats, history) have full data to
-work with.
+Manages all SQLite logging via aiosqlite. No database server required —
+the database is a single .db file in the bot directory, created automatically
+on first run.
 
 Tables created automatically on first run:
   sessions   - bot uptime and disconnect tracking
   players    - every player the bot has interacted with
   commands   - every bot command received, who sent it, when
   telepaths  - all telepath messages (not just bot commands)
-  game_log   - raw parsed game output lines
+  gossips    - all public gossip messages from all players
+  game_log   - raw parsed game output lines (reserved, not currently written)
 
-Version: 2026.03.24 8:00P
+Version: 2026.03.29 3:00P
 Created with Love <3 by Mark Laudenbach in Iowa USA!
 """
 
 import logging
+import os
 from datetime import datetime
 from typing import Optional
 
-import aiomysql
+import aiosqlite
 
 logger = logging.getLogger('mudbot.database')
+
+# Default database file path — sits alongside bot.py in the bot directory
+_DEFAULT_DB = os.path.normpath(
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'mudbot.db')
+)
 
 
 class Database:
     """
-    Async MySQL connection pool wrapper.
+    Async SQLite wrapper using aiosqlite.
     Handles table creation and all insert/update operations.
+    No credentials or server needed — just a file path.
     """
 
     def __init__(self, config):
-        self.host     = config.get('database', 'host')
-        self.port     = config.getint('database', 'port', fallback=3306)
-        self.db       = config.get('database', 'database')
-        self.user     = config.get('database', 'username')
-        self.password = config.get('database', 'password')
-        self.pool: Optional[aiomysql.Pool] = None
+        # Path can be overridden in config.cfg [database] path = /custom/path.db
+        # Defaults to mudbot.db in the bot directory if not set.
+        self.db_path = config.get('database', 'path', fallback=_DEFAULT_DB)
+        self.conn: Optional[aiosqlite.Connection] = None
 
     # -------------------------------------------------------------------------
     # Connection Management
     # -------------------------------------------------------------------------
 
     async def connect(self):
-        """Open the async connection pool and ensure all tables exist."""
-        self.pool = await aiomysql.create_pool(
-            host       = self.host,
-            port       = self.port,
-            db         = self.db,
-            user       = self.user,
-            password   = self.password,
-            autocommit = True,
-            minsize    = 1,
-            maxsize    = 5,
-        )
-        logger.info("Database connection pool opened.")
+        """Open the SQLite connection and ensure all tables exist."""
+        self.conn = await aiosqlite.connect(self.db_path)
+        self.conn.row_factory = aiosqlite.Row
+        # WAL mode allows reads while writes are in progress (better performance)
+        await self.conn.execute("PRAGMA journal_mode=WAL")
+        await self.conn.execute("PRAGMA foreign_keys=ON")
+        logger.info(f"SQLite database opened: {self.db_path}")
         await self._create_tables()
 
     async def disconnect(self):
-        """Close the connection pool gracefully."""
-        if self.pool:
-            self.pool.close()
-            await self.pool.wait_closed()
-            logger.info("Database connection pool closed.")
+        """Close the SQLite connection gracefully."""
+        if self.conn:
+            await self.conn.close()
+            logger.info("SQLite database closed.")
 
     # -------------------------------------------------------------------------
     # Table Creation
@@ -70,103 +70,83 @@ class Database:
 
     async def _create_tables(self):
         """
-        Create all logging tables if they do not already exist.
-        Safe to run on every startup — uses CREATE TABLE IF NOT EXISTS.
-        The aiomysql "table already exists" warnings are suppressed here
-        since they are expected and harmless after the first run.
+        Create all logging tables and indexes if they do not already exist.
+        Safe to run on every startup — uses CREATE TABLE/INDEX IF NOT EXISTS.
         """
-        import warnings
+        await self.conn.executescript("""
+            CREATE TABLE IF NOT EXISTS sessions (
+                id                INTEGER PRIMARY KEY AUTOINCREMENT,
+                connected_at      TEXT NOT NULL,
+                disconnected_at   TEXT,
+                disconnect_reason TEXT
+            );
+            CREATE INDEX IF NOT EXISTS idx_sessions_connected
+                ON sessions (connected_at);
 
-        # Suppress the harmless "table already exists" warnings from aiomysql
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            async with self.pool.acquire() as conn:
-                async with conn.cursor() as cur:
+            CREATE TABLE IF NOT EXISTS players (
+                id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+                username           TEXT NOT NULL UNIQUE,
+                first_seen         TEXT NOT NULL,
+                last_seen          TEXT NOT NULL,
+                last_alignment     TEXT,
+                last_lawful_status TEXT,
+                command_count      INTEGER NOT NULL DEFAULT 0,
+                welcomed           INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE INDEX IF NOT EXISTS idx_players_username
+                ON players (username);
+            CREATE INDEX IF NOT EXISTS idx_players_last_seen
+                ON players (last_seen);
 
-                    # Bot session tracking (connect/disconnect times and reasons)
-                    await cur.execute("""
-                        CREATE TABLE IF NOT EXISTS sessions (
-                            id                INT AUTO_INCREMENT PRIMARY KEY,
-                            connected_at      DATETIME     NOT NULL,
-                            disconnected_at   DATETIME,
-                            disconnect_reason VARCHAR(255),
-                            INDEX idx_connected (connected_at)
-                        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-                    """)
+            CREATE TABLE IF NOT EXISTS commands (
+                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                received_at TEXT NOT NULL,
+                player      TEXT NOT NULL,
+                command     TEXT NOT NULL,
+                arguments   TEXT,
+                raw_line    TEXT
+            );
+            CREATE INDEX IF NOT EXISTS idx_commands_player
+                ON commands (player);
+            CREATE INDEX IF NOT EXISTS idx_commands_command
+                ON commands (command);
+            CREATE INDEX IF NOT EXISTS idx_commands_received
+                ON commands (received_at);
 
-                    # Every player the bot has ever interacted with
-                    await cur.execute("""
-                        CREATE TABLE IF NOT EXISTS players (
-                            id                 INT AUTO_INCREMENT PRIMARY KEY,
-                            username           VARCHAR(100) NOT NULL UNIQUE,
-                            first_seen         DATETIME     NOT NULL,
-                            last_seen          DATETIME     NOT NULL,
-                            last_alignment     VARCHAR(50),
-                            last_lawful_status VARCHAR(50),
-                            command_count      INT          DEFAULT 0,
-                            welcomed           TINYINT(1)   NOT NULL DEFAULT 0,
-                            INDEX idx_username  (username),
-                            INDEX idx_last_seen (last_seen)
-                        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-                    """)
+            CREATE TABLE IF NOT EXISTS telepaths (
+                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                received_at TEXT NOT NULL,
+                sender      TEXT NOT NULL,
+                message     TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_telepaths_sender
+                ON telepaths (sender);
+            CREATE INDEX IF NOT EXISTS idx_telepaths_received
+                ON telepaths (received_at);
 
-                    # Add welcomed column to existing installs that predate this feature
-                    await cur.execute("""
-                        ALTER TABLE players
-                        ADD COLUMN IF NOT EXISTS welcomed TINYINT(1) NOT NULL DEFAULT 0;
-                    """)
+            CREATE TABLE IF NOT EXISTS gossips (
+                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                received_at TEXT NOT NULL,
+                sender      TEXT NOT NULL,
+                message     TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_gossips_sender
+                ON gossips (sender);
+            CREATE INDEX IF NOT EXISTS idx_gossips_received
+                ON gossips (received_at);
 
-                    # Every bot command received (who, what, when, full raw line)
-                    await cur.execute("""
-                        CREATE TABLE IF NOT EXISTS commands (
-                            id          INT AUTO_INCREMENT PRIMARY KEY,
-                            received_at DATETIME     NOT NULL,
-                            player      VARCHAR(100) NOT NULL,
-                            command     VARCHAR(100) NOT NULL,
-                            arguments   VARCHAR(500),
-                            raw_line    TEXT,
-                            INDEX idx_player   (player),
-                            INDEX idx_command  (command),
-                            INDEX idx_received (received_at)
-                        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-                    """)
-
-                    # All telepath messages seen (not just bot commands)
-                    await cur.execute("""
-                        CREATE TABLE IF NOT EXISTS telepaths (
-                            id          INT AUTO_INCREMENT PRIMARY KEY,
-                            received_at DATETIME     NOT NULL,
-                            sender      VARCHAR(100) NOT NULL,
-                            message     TEXT         NOT NULL,
-                            INDEX idx_sender   (sender),
-                            INDEX idx_received (received_at)
-                        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-                    """)
-
-                    # All public gossip messages from all players
-                    await cur.execute("""
-                        CREATE TABLE IF NOT EXISTS gossips (
-                            id          INT AUTO_INCREMENT PRIMARY KEY,
-                            received_at DATETIME     NOT NULL,
-                            sender      VARCHAR(100) NOT NULL,
-                            message     TEXT         NOT NULL,
-                            INDEX idx_sender   (sender),
-                            INDEX idx_received (received_at)
-                        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-                    """)
-
-                    # Raw game output lines for full session history
-                    await cur.execute("""
-                        CREATE TABLE IF NOT EXISTS game_log (
-                            id        BIGINT AUTO_INCREMENT PRIMARY KEY,
-                            logged_at DATETIME    NOT NULL,
-                            line      TEXT        NOT NULL,
-                            line_type VARCHAR(50),
-                            INDEX idx_logged (logged_at),
-                            INDEX idx_type   (line_type)
-                        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-                    """)
-
+            CREATE TABLE IF NOT EXISTS game_log (
+                id        INTEGER PRIMARY KEY AUTOINCREMENT,
+                logged_at TEXT NOT NULL,
+                line      TEXT NOT NULL,
+                line_type TEXT
+            );
+            CREATE INDEX IF NOT EXISTS idx_game_log_logged
+                ON game_log (logged_at);
+            CREATE INDEX IF NOT EXISTS idx_game_log_type
+                ON game_log (line_type);
+        """)
+        await self.conn.commit()
         logger.info("Database tables verified.")
 
     # -------------------------------------------------------------------------
@@ -178,106 +158,97 @@ class Database:
         Record that the bot connected. Returns the new session ID so
         log_session_end can close it later.
         """
-        async with self.pool.acquire() as conn:
-            async with conn.cursor() as cur:
-                await cur.execute(
-                    "INSERT INTO sessions (connected_at) VALUES (%s)",
-                    (datetime.utcnow(),)
-                )
-                return cur.lastrowid
+        cur = await self.conn.execute(
+            "INSERT INTO sessions (connected_at) VALUES (?)",
+            (datetime.utcnow().isoformat(),)
+        )
+        await self.conn.commit()
+        return cur.lastrowid
 
     async def log_session_end(self, session_id: int, reason: str = "Unknown"):
         """Record the disconnect time and reason for a session."""
-        async with self.pool.acquire() as conn:
-            async with conn.cursor() as cur:
-                await cur.execute(
-                    """UPDATE sessions
-                       SET disconnected_at = %s, disconnect_reason = %s
-                       WHERE id = %s""",
-                    (datetime.utcnow(), reason, session_id)
-                )
+        await self.conn.execute(
+            """UPDATE sessions
+               SET disconnected_at = ?, disconnect_reason = ?
+               WHERE id = ?""",
+            (datetime.utcnow().isoformat(), reason, session_id)
+        )
+        await self.conn.commit()
 
     async def log_command(self, player: str, command: str, arguments: str, raw_line: str):
         """
         Log a bot command and update the player's record.
         Creates the player row if this is their first interaction.
         """
-        now = datetime.utcnow()
-        async with self.pool.acquire() as conn:
-            async with conn.cursor() as cur:
-                # Log the command itself
-                await cur.execute(
-                    """INSERT INTO commands (received_at, player, command, arguments, raw_line)
-                       VALUES (%s, %s, %s, %s, %s)""",
-                    (now, player, command, arguments, raw_line)
-                )
-                # Upsert player row — increment their command count
-                await cur.execute(
-                    """INSERT INTO players (username, first_seen, last_seen, command_count)
-                       VALUES (%s, %s, %s, 1)
-                       ON DUPLICATE KEY UPDATE
-                           last_seen     = %s,
-                           command_count = command_count + 1""",
-                    (player, now, now, now)
-                )
+        now = datetime.utcnow().isoformat()
+        await self.conn.execute(
+            """INSERT INTO commands (received_at, player, command, arguments, raw_line)
+               VALUES (?, ?, ?, ?, ?)""",
+            (now, player, command, arguments, raw_line)
+        )
+        # Upsert player row — create if new, increment command count if existing
+        await self.conn.execute(
+            """INSERT INTO players (username, first_seen, last_seen, command_count)
+               VALUES (?, ?, ?, 1)
+               ON CONFLICT(username) DO UPDATE SET
+                   last_seen     = excluded.last_seen,
+                   command_count = command_count + 1""",
+            (player, now, now)
+        )
+        await self.conn.commit()
 
     async def log_telepath(self, sender: str, message: str):
         """Log any telepath message, including non-command ones."""
-        async with self.pool.acquire() as conn:
-            async with conn.cursor() as cur:
-                await cur.execute(
-                    "INSERT INTO telepaths (received_at, sender, message) VALUES (%s, %s, %s)",
-                    (datetime.utcnow(), sender, message)
-                )
+        await self.conn.execute(
+            "INSERT INTO telepaths (received_at, sender, message) VALUES (?, ?, ?)",
+            (datetime.utcnow().isoformat(), sender, message)
+        )
+        await self.conn.commit()
 
     async def log_gossip(self, sender: str, message: str):
         """Log a public gossip message."""
-        async with self.pool.acquire() as conn:
-            async with conn.cursor() as cur:
-                await cur.execute(
-                    "INSERT INTO gossips (received_at, sender, message) VALUES (%s, %s, %s)",
-                    (datetime.utcnow(), sender, message)
-                )
+        await self.conn.execute(
+            "INSERT INTO gossips (received_at, sender, message) VALUES (?, ?, ?)",
+            (datetime.utcnow().isoformat(), sender, message)
+        )
+        await self.conn.commit()
 
     async def log_player_alignment(self, username: str, alignment: str):
         """
         Update a player's alignment in the players table.
         Creates the player row if they have not been seen before.
         """
-        now = datetime.utcnow()
-        async with self.pool.acquire() as conn:
-            async with conn.cursor() as cur:
-                await cur.execute(
-                    """INSERT INTO players (username, first_seen, last_seen, last_alignment)
-                       VALUES (%s, %s, %s, %s)
-                       ON DUPLICATE KEY UPDATE
-                           last_seen      = %s,
-                           last_alignment = %s""",
-                    (username, now, now, alignment, now, alignment)
-                )
+        now = datetime.utcnow().isoformat()
+        await self.conn.execute(
+            """INSERT INTO players (username, first_seen, last_seen, last_alignment)
+               VALUES (?, ?, ?, ?)
+               ON CONFLICT(username) DO UPDATE SET
+                   last_seen      = excluded.last_seen,
+                   last_alignment = excluded.last_alignment""",
+            (username, now, now, alignment)
+        )
+        await self.conn.commit()
 
     async def get_player_stats(self, username: str) -> Optional[dict]:
         """
         Fetch a player's stats from the players table.
-        Returns a dict with command_count, first_seen, last_seen, and last_alignment,
-        or None if the player has never interacted with the bot.
+        Returns a dict with command_count, first_seen, last_seen, and
+        last_alignment, or None if the player has never interacted with the bot.
         """
-        async with self.pool.acquire() as conn:
-            async with conn.cursor() as cur:
-                await cur.execute(
-                    """SELECT command_count, first_seen, last_seen, last_alignment
-                       FROM players WHERE username = %s""",
-                    (username,)
-                )
-                row = await cur.fetchone()
-                if row:
-                    return {
-                        'command_count': row[0],
-                        'first_seen':    row[1],
-                        'last_seen':     row[2],
-                        'last_alignment': row[3],
-                    }
-                return None
+        cur = await self.conn.execute(
+            """SELECT command_count, first_seen, last_seen, last_alignment
+               FROM players WHERE username = ?""",
+            (username,)
+        )
+        row = await cur.fetchone()
+        if row:
+            return {
+                'command_count':  row[0],
+                'first_seen':     row[1],
+                'last_seen':      row[2],
+                'last_alignment': row[3],
+            }
+        return None
 
     async def should_welcome_player(self, username: str) -> bool:
         """
@@ -289,39 +260,39 @@ class Database:
 
         This ensures the welcome message is sent exactly once per player, ever.
         """
-        now = datetime.utcnow()
-        async with self.pool.acquire() as conn:
-            async with conn.cursor() as cur:
-                # Insert player if new; if already exists just update last_seen
-                await cur.execute(
-                    """INSERT INTO players (username, first_seen, last_seen, welcomed)
-                       VALUES (%s, %s, %s, 0)
-                       ON DUPLICATE KEY UPDATE last_seen = %s""",
-                    (username, now, now, now)
-                )
-                # Check their welcomed status
-                await cur.execute(
-                    "SELECT welcomed FROM players WHERE username = %s",
-                    (username,)
-                )
-                row = await cur.fetchone()
-                if row and row[0] == 0:
-                    # Mark as welcomed so we never send it again
-                    await cur.execute(
-                        "UPDATE players SET welcomed = 1 WHERE username = %s",
-                        (username,)
-                    )
-                    return True
-                return False
+        now = datetime.utcnow().isoformat()
+        # Insert player if new; if already exists just update last_seen
+        await self.conn.execute(
+            """INSERT INTO players (username, first_seen, last_seen, welcomed)
+               VALUES (?, ?, ?, 0)
+               ON CONFLICT(username) DO UPDATE SET last_seen = excluded.last_seen""",
+            (username, now, now)
+        )
+        await self.conn.commit()
+        # Check their welcomed flag
+        cur = await self.conn.execute(
+            "SELECT welcomed FROM players WHERE username = ?",
+            (username,)
+        )
+        row = await cur.fetchone()
+        if row and row[0] == 0:
+            # Mark as welcomed so we never send it again
+            await self.conn.execute(
+                "UPDATE players SET welcomed = 1 WHERE username = ?",
+                (username,)
+            )
+            await self.conn.commit()
+            return True
+        return False
 
     async def log_game_line(self, line: str, line_type: str = 'general'):
         """
         Log a single line of plain-text game output.
-        line_type can be used to tag lines (e.g. 'telepath', 'system', 'general').
+        line_type can tag lines (e.g. 'telepath', 'system', 'general').
+        Reserved for future use — not currently called by the bot.
         """
-        async with self.pool.acquire() as conn:
-            async with conn.cursor() as cur:
-                await cur.execute(
-                    "INSERT INTO game_log (logged_at, line, line_type) VALUES (%s, %s, %s)",
-                    (datetime.utcnow(), line, line_type)
-                )
+        await self.conn.execute(
+            "INSERT INTO game_log (logged_at, line, line_type) VALUES (?, ?, ?)",
+            (datetime.utcnow().isoformat(), line, line_type)
+        )
+        await self.conn.commit()
