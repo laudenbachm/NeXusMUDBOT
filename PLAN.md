@@ -65,3 +65,8 @@ no MySQL, no Python install required, runs on Windows, guided setup wizard.
 - Discord → MUD relay (two-way, not just MUD → Discord)
 - Permission/deny system per player
 - Plugin marketplace for community commands
+- **Multi-MUD support:** Single bot process manages multiple BBS connections with a
+  shared command registry and cross-MUD chat relay. One config per MUD. Designed
+  for running HellaMUD and NeXusMUD side by side on PlayPenBBS.
+- **Auction chat:** Capture and log auction channel messages, optional Discord relay.
+  Same pattern as gossip. Planned after multi-MUD work.
