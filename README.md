@@ -4,7 +4,9 @@ A standalone bot for **MajorMUD**, **HellaMUD**, and other games running on The 
 
 No Python install required. No database server required. Runs on Windows, Mac, or Linux.
 
-**Created with Love <3 by Mark Laudenbach in Iowa USA!**
+Quick Video: https://www.youtube.com/watch?v=QSkWlknB8jA
+
+**Created with Love <3 by Mark Laudenbach & in Iowa USA!**
 
 ---
 
@@ -24,7 +26,6 @@ No Python install required. No database server required. Runs on Windows, Mac, o
 - **Embedded web terminal** — live ANSI browser terminal, no local client needed
 - **Headless mode** — web terminal still available, no browser auto-open (great for servers)
 - **Orphaned session cleanup** — hard-killed sessions are closed cleanly on next startup
-- **Extensible command system** — add new commands by dropping a file in `commands/`
 
 ---
 
