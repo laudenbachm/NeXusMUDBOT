@@ -12,7 +12,7 @@ Manages the full lifecycle of the bot's BBS connection:
   - Sends periodic in-game gossip advertisement messages
   - Automatically reconnects after disconnect
 
-Version: 2026.03.29 11:30P
+Version: 2026.03.31 12:00P
 Created with Love <3 by Mark Laudenbach in Iowa USA!
 """
 
@@ -34,7 +34,9 @@ import commands.registry as cmd_registry
 # Load command modules so their @command decorators register into the registry.
 # To add new commands: create a file in commands/ and import it here.
 import commands.alignment  # noqa: F401 - registers @saint, @good, @evil, etc.
-import commands.info       # noqa: F401 - registers @discord
+import commands.info       # noqa: F401 - registers @discord, @help, @stats
+import commands.money      # registered via commands.money.register(config) in __init__
+import commands.heal       # registered via commands.heal.register(config) in __init__
 
 logger = logging.getLogger('mudbot.connection')
 
@@ -73,6 +75,36 @@ REALM_ENTER_PATTERN = re.compile(
     r'(?<![A-Za-z])([A-Za-z][A-Za-z0-9 ]*?)\s+just entered the Realm\.',
     re.IGNORECASE
 )
+
+# Matches a player walking into the bot's room.
+# Captures: (player_name)
+# Examples: "Markey walks into the room from the north."
+#           "Markey* walks into the room from the north."
+# The \*? handles the optional status asterisk some MUDs append to names.
+ROOM_ENTER_PATTERN = re.compile(
+    r'^([A-Za-z][A-Za-z0-9 ]*?)\*?\s+walks into the room',
+    re.IGNORECASE
+)
+
+# Matches a player leaving the bot's room.
+# Captures: (player_name)
+# Examples: "Markey just left to the north."
+#           "Markey* just left to the north."
+ROOM_LEAVE_PATTERN = re.compile(
+    r'^([A-Za-z][A-Za-z0-9 ]*?)\*?\s+just left to',
+    re.IGNORECASE
+)
+
+# Matches the "Also here:" line from a look command response.
+# Captures the comma-separated player list (without the trailing period).
+# Example: "Also here: Markey, Bob."
+ALSO_HERE_PATTERN = re.compile(
+    r'^Also here:\s+(.+?)\.?\s*$',
+    re.IGNORECASE
+)
+
+# Matches the "Obvious exits:" line — used as the end-of-look marker.
+OBVIOUS_EXITS_PATTERN = re.compile(r'^Obvious exits:', re.IGNORECASE)
 
 # How long to wait with no new data before flushing the buffer as a prompt.
 # BBS prompts often don't end with a newline, so we flush after a short pause.
@@ -137,6 +169,19 @@ class BotConnection:
         self._keepalive_task: Optional[asyncio.Task] = None
         self._ad_task: Optional[asyncio.Task]  = None
 
+        # In-memory set of players currently in the same room as the bot.
+        # Kept in sync with the room_occupants DB table.
+        # Cleared on every (re)connect since room state is unknown after a disconnect.
+        self.room_occupants: set               = set()
+        # Flags used to track a pending look response so we can detect when
+        # the look is complete and whether anyone else was in the room.
+        self._awaiting_look:      bool         = False
+        self._look_saw_also_here: bool         = False
+
+        # Register config-driven commands — name for each is set in their config section
+        commands.money.register(config)
+        commands.heal.register(config)
+
     # -------------------------------------------------------------------------
     # Sending Data
     # -------------------------------------------------------------------------
@@ -164,12 +209,12 @@ class BotConnection:
     async def _handle_line(self, raw_line: str):
         """
         Process one line of game output through all stages:
-          1. Send raw line (with ANSI) to TUI display callback.
+          1. Send raw line (with ANSI) to the web terminal callback.
           2. Strip ANSI for logic work.
-          3. Log the plain-text line to the database.
-          4. Check always-respond prompts (e.g. N/Q/C) — fires every time.
-          5. If still in login sequence, advance the login steps.
-          6. If in-game, watch for telepath bot commands.
+          3. Check always-respond prompts (e.g. N/Q/C) — fires every time.
+          4. If still in login sequence, advance the login steps.
+          5. Track room occupant changes (enter/leave/look snapshot).
+          6. Dispatch telepath commands, log gossip/auctions, send welcome messages.
         """
         # Always feed raw output to the web terminal so colors display correctly
         if self.output_callback:
@@ -210,6 +255,12 @@ class BotConnection:
                 await self.send(login_response)
             return  # Don't process in-game logic until login is complete
 
+        # --- Room presence tracking ---
+        # Runs on every in-game line so the occupant set stays current.
+        # Must run before the early-return branches below so movement events
+        # are never missed regardless of what else is on the same line.
+        await self._handle_room_line(clean)
+
         # --- In-game: telepath command detection ---
         match = TELEPATH_PATTERN.search(clean)
         if match:
@@ -222,13 +273,14 @@ class BotConnection:
             # Log every telepath message (not just bot commands)
             await self.db.log_telepath(sender, f"{command_name} {args}".strip())
 
-            # Dispatch to the command registry if it's a known bot command
+            # Dispatch to the command registry as a separate task.
+            # Running it as a task lets _read_loop keep processing telnet data
+            # while the command handler awaits (e.g. waiting for a look response
+            # to come back before deciding if a player is in the room).
             if command_name.startswith('@'):
-                handled = await cmd_registry.dispatch(self, command_name, sender, args)
-                if handled:
-                    await self.db.log_command(sender, command_name, args, clean)
-                else:
-                    await self.send(f"/{sender} INVALID COMMAND — for a list of commands type @help\r")
+                asyncio.create_task(
+                    self._dispatch_command(command_name, sender, args, clean)
+                )
             return
 
         # --- In-game: gossip logging ---
@@ -290,6 +342,97 @@ class BotConnection:
                         logger.warning(f"Discord webhook returned status {resp.status}")
         except Exception as e:
             logger.warning(f"Discord webhook error: {e}")
+
+    async def _dispatch_command(self, command_name: str, sender: str, args: str, raw_line: str):
+        """
+        Run a bot command as an independent asyncio task.
+
+        Separating dispatch from _read_loop is required for any command that
+        needs to send a game command (e.g. 'look') and then wait for the
+        response to be parsed. If dispatch ran inline inside _handle_line,
+        the sleep would block _read_loop and the response would never arrive.
+        """
+        try:
+            handled = await cmd_registry.dispatch(self, command_name, sender, args)
+            if handled:
+                await self.db.log_command(sender, command_name, args, raw_line)
+            else:
+                await self.send(f"/{sender} INVALID COMMAND — for a list of commands type @help\r")
+        except Exception as e:
+            logger.error(f"Unhandled error in command '{command_name}' from '{sender}': {e}")
+
+    # -------------------------------------------------------------------------
+    # Room Presence Tracking
+    # -------------------------------------------------------------------------
+
+    async def _handle_room_line(self, clean: str):
+        """
+        Parse a single plain-text game line for room movement events and update
+        the in-memory room_occupants set and the database accordingly.
+
+        Handles:
+          - Player enters:  "X walks into the room from Y."
+          - Player leaves:  "X just left to the Y."
+          - Also here:      "Also here: X, Y." (from look output — full sync)
+          - Obvious exits:  end-of-look marker — clears room if no Also here was seen
+        """
+        # Player entered the room
+        enter_match = ROOM_ENTER_PATTERN.match(clean)
+        if enter_match:
+            player = enter_match.group(1).strip()
+            if player.lower() != self.bot_char_name.lower():
+                self.room_occupants.add(player)
+                await self.db.add_room_occupant(player)
+                logger.debug(f"Room: '{player}' entered")
+            return
+
+        # Player left the room
+        leave_match = ROOM_LEAVE_PATTERN.match(clean)
+        if leave_match:
+            player = leave_match.group(1).strip()
+            self.room_occupants.discard(player)
+            await self.db.remove_room_occupant(player)
+            logger.debug(f"Room: '{player}' left")
+            return
+
+        # Also here line — full snapshot from look output
+        also_match = ALSO_HERE_PATTERN.match(clean)
+        if also_match:
+            raw_list = also_match.group(1).rstrip('.')
+            players  = [p.strip().rstrip('*') for p in raw_list.split(',') if p.strip()]
+            players  = [p for p in players if p.lower() != self.bot_char_name.lower()]
+            self.room_occupants = set(players)
+            await self.db.sync_room_occupants(players)
+            if self._awaiting_look:
+                self._look_saw_also_here = True
+            logger.debug(f"Room sync from look: {players}")
+            return
+
+        # Obvious exits — signals end of look response
+        if self._awaiting_look and OBVIOUS_EXITS_PATTERN.match(clean):
+            if not self._look_saw_also_here:
+                # Look completed with no Also here line — bot is alone in the room
+                self.room_occupants.clear()
+                await self.db.clear_room_occupants()
+                logger.debug("Room: no other occupants after look")
+            self._awaiting_look      = False
+            self._look_saw_also_here = False
+
+    async def check_room_presence(self, player: str) -> bool:
+        """
+        Check whether the named player is currently in the same room as the bot
+        by issuing a fresh look command and reading the response.
+
+        Always issues look rather than relying on enter/leave tracking, since
+        commands like 'sys goto' can move players into the room silently with
+        no broadcast message.
+        """
+        self._awaiting_look      = True
+        self._look_saw_also_here = False
+        await self.send('look\r')
+        await asyncio.sleep(2.0)
+
+        return any(p.lower() == player.lower() for p in self.room_occupants)
 
     async def _read_loop(self, reader: telnetlib3.TelnetReader):
         """
@@ -416,6 +559,12 @@ class BotConnection:
             self.writer    = writer
             self.connected = True
             self.login.reset()
+
+            # Clear room state — we have no idea who's in the room after a (re)connect
+            self.room_occupants.clear()
+            self._awaiting_look      = False
+            self._look_saw_also_here = False
+            await self.db.clear_room_occupants()
 
             # Record session start in the database
             self.session_id = await self.db.log_session_start()

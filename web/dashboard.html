@@ -1,0 +1,493 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>NeXusMUDBOT Dashboard</title>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+body {
+    background: #1a1a1a;
+    color: #d4d4d4;
+    display: flex;
+    flex-direction: column;
+    font-family: 'Consolas', 'Courier New', monospace;
+    font-size: 13px;
+    height: 100vh;
+    overflow: hidden;
+}
+
+/* ── Header ── */
+#header {
+    align-items: center;
+    background: #252526;
+    border-bottom: 1px solid #3a3a3a;
+    display: flex;
+    flex-shrink: 0;
+    justify-content: space-between;
+    padding: 7px 14px;
+}
+#header h1 { color: #4ec9b0; font-size: 15px; letter-spacing: 0.5px; }
+#header .ver { color: #555; font-size: 11px; }
+
+/* ── Tab bar ── */
+#tabbar {
+    background: #2d2d2d;
+    border-bottom: 1px solid #3a3a3a;
+    display: flex;
+    flex-shrink: 0;
+    overflow-x: auto;
+}
+.tab-btn {
+    background: none;
+    border: none;
+    border-bottom: 2px solid transparent;
+    color: #888;
+    cursor: pointer;
+    font-family: inherit;
+    font-size: 12px;
+    padding: 7px 15px;
+    transition: color 0.1s;
+    white-space: nowrap;
+}
+.tab-btn:hover { background: #333; color: #ccc; }
+.tab-btn.active { border-bottom-color: #4ec9b0; color: #4ec9b0; }
+
+/* ── Content area ── */
+#content { display: flex; flex: 1; flex-direction: column; overflow: hidden; }
+
+.tab-pane { display: none; flex: 1; flex-direction: column; overflow: hidden; }
+.tab-pane.active { display: flex; }
+
+/* ── Terminal iframe ── */
+#pane-terminal iframe { border: none; flex: 1; height: 100%; width: 100%; }
+
+/* ── Filters bar ── */
+.filters {
+    align-items: center;
+    background: #252526;
+    border-bottom: 1px solid #3a3a3a;
+    display: flex;
+    flex-shrink: 0;
+    flex-wrap: wrap;
+    gap: 6px 10px;
+    padding: 7px 12px;
+}
+.filters label { color: #777; font-size: 11px; }
+
+.filters input,
+.filters select {
+    background: #3c3c3c;
+    border: 1px solid #555;
+    border-radius: 3px;
+    color: #d4d4d4;
+    font-family: inherit;
+    font-size: 12px;
+    padding: 3px 7px;
+}
+.filters input:focus,
+.filters select:focus { border-color: #4ec9b0; outline: none; }
+.filters input[type="date"] { color-scheme: dark; }
+.filters input[type="text"] { width: 140px; }
+
+.sep { background: #444; height: 18px; width: 1px; }
+
+.btn-refresh {
+    background: #0e639c;
+    border: none;
+    border-radius: 3px;
+    color: #fff;
+    cursor: pointer;
+    font-family: inherit;
+    font-size: 12px;
+    padding: 4px 14px;
+}
+.btn-refresh:hover { background: #1177bb; }
+.btn-refresh:active { background: #0a4f80; }
+
+/* ── Table wrapper ── */
+.table-wrap { flex: 1; overflow: auto; }
+
+table { border-collapse: collapse; min-width: 100%; width: max-content; }
+
+thead th {
+    background: #252526;
+    border-bottom: 1px solid #444;
+    color: #9cdcfe;
+    font-weight: normal;
+    padding: 6px 12px;
+    position: sticky;
+    text-align: left;
+    top: 0;
+    white-space: nowrap;
+    z-index: 1;
+}
+tbody tr:nth-child(even) { background: #202020; }
+tbody tr:hover { background: #1e3a4a; }
+tbody td {
+    border-bottom: 1px solid #272727;
+    padding: 5px 12px;
+    vertical-align: top;
+    white-space: nowrap;
+}
+td.wrap { max-width: 480px; white-space: pre-wrap; word-break: break-word; }
+td.dim { color: #666; }
+td.center { text-align: center; }
+
+/* ── Status bar ── */
+.statusbar {
+    background: #1e1e1e;
+    border-top: 1px solid #2a2a2a;
+    color: #555;
+    flex-shrink: 0;
+    font-size: 11px;
+    padding: 4px 12px;
+}
+.statusbar b { color: #4ec9b0; font-weight: normal; }
+
+/* ── Empty / loading ── */
+.msg-cell { color: #444; padding: 20px 12px !important; text-align: center; white-space: normal !important; }
+</style>
+</head>
+<body>
+
+<div id="header">
+    <h1>NeXusMUDBOT Dashboard</h1>
+    <span class="ver">v1.1.0</span>
+</div>
+
+<div id="tabbar">
+    <button class="tab-btn active"  onclick="showTab(this,'terminal')">Terminal</button>
+    <button class="tab-btn"         onclick="showTab(this,'players')">Players</button>
+    <button class="tab-btn"         onclick="showTab(this,'commands')">Commands</button>
+    <button class="tab-btn"         onclick="showTab(this,'gossips')">Gossips</button>
+    <button class="tab-btn"         onclick="showTab(this,'auctions')">Auctions</button>
+    <button class="tab-btn"         onclick="showTab(this,'sessions')">Sessions</button>
+    <button class="tab-btn"         onclick="showTab(this,'money_log')">Money Log</button>
+    <button class="tab-btn"         onclick="showTab(this,'heal_log')">Heal Log</button>
+</div>
+
+<div id="content">
+
+    <!-- ── Terminal ── -->
+    <div id="pane-terminal" class="tab-pane active">
+        <iframe src="/"></iframe>
+    </div>
+
+    <!-- ── Players ── -->
+    <div id="pane-players" class="tab-pane">
+        <div class="filters">
+            <label>Player</label>
+            <input type="text" id="f-players-player" placeholder="search name…">
+            <div class="sep"></div>
+            <label>Limit</label>
+            <select id="f-players-limit"><option>50</option><option selected>100</option><option>250</option><option>500</option></select>
+            <button class="btn-refresh" onclick="load('players')">&#8635; Refresh</button>
+        </div>
+        <div class="table-wrap">
+            <table id="t-players">
+                <thead><tr>
+                    <th>Username</th><th>Commands</th>
+                    <th>First Seen</th><th>Last Seen</th>
+                    <th>Alignment</th><th>Lawful Status</th>
+                </tr></thead>
+                <tbody><tr><td class="msg-cell" colspan="6">Click Refresh to load data.</td></tr></tbody>
+            </table>
+        </div>
+        <div class="statusbar" id="s-players">Ready.</div>
+    </div>
+
+    <!-- ── Commands ── -->
+    <div id="pane-commands" class="tab-pane">
+        <div class="filters">
+            <label>Player</label>
+            <input type="text" id="f-commands-player" placeholder="search name…">
+            <label>Command</label>
+            <input type="text" id="f-commands-command" placeholder="e.g. @heal" style="width:110px">
+            <label>From</label>
+            <input type="date" id="f-commands-from_date">
+            <label>To</label>
+            <input type="date" id="f-commands-to_date">
+            <div class="sep"></div>
+            <label>Limit</label>
+            <select id="f-commands-limit"><option>50</option><option selected>100</option><option>250</option><option>500</option></select>
+            <button class="btn-refresh" onclick="load('commands')">&#8635; Refresh</button>
+        </div>
+        <div class="table-wrap">
+            <table id="t-commands">
+                <thead><tr>
+                    <th>Date / Time</th><th>Player</th><th>Command</th><th>Arguments</th>
+                </tr></thead>
+                <tbody><tr><td class="msg-cell" colspan="4">Click Refresh to load data.</td></tr></tbody>
+            </table>
+        </div>
+        <div class="statusbar" id="s-commands">Ready.</div>
+    </div>
+
+    <!-- ── Gossips ── -->
+    <div id="pane-gossips" class="tab-pane">
+        <div class="filters">
+            <label>Player</label>
+            <input type="text" id="f-gossips-player" placeholder="search name…">
+            <label>From</label>
+            <input type="date" id="f-gossips-from_date">
+            <label>To</label>
+            <input type="date" id="f-gossips-to_date">
+            <div class="sep"></div>
+            <label>Limit</label>
+            <select id="f-gossips-limit"><option>50</option><option selected>100</option><option>250</option><option>500</option></select>
+            <button class="btn-refresh" onclick="load('gossips')">&#8635; Refresh</button>
+        </div>
+        <div class="table-wrap">
+            <table id="t-gossips">
+                <thead><tr><th>Date / Time</th><th>Sender</th><th>Message</th></tr></thead>
+                <tbody><tr><td class="msg-cell" colspan="3">Click Refresh to load data.</td></tr></tbody>
+            </table>
+        </div>
+        <div class="statusbar" id="s-gossips">Ready.</div>
+    </div>
+
+    <!-- ── Auctions ── -->
+    <div id="pane-auctions" class="tab-pane">
+        <div class="filters">
+            <label>Player</label>
+            <input type="text" id="f-auctions-player" placeholder="search name…">
+            <label>From</label>
+            <input type="date" id="f-auctions-from_date">
+            <label>To</label>
+            <input type="date" id="f-auctions-to_date">
+            <div class="sep"></div>
+            <label>Limit</label>
+            <select id="f-auctions-limit"><option>50</option><option selected>100</option><option>250</option><option>500</option></select>
+            <button class="btn-refresh" onclick="load('auctions')">&#8635; Refresh</button>
+        </div>
+        <div class="table-wrap">
+            <table id="t-auctions">
+                <thead><tr><th>Date / Time</th><th>Sender</th><th>Message</th></tr></thead>
+                <tbody><tr><td class="msg-cell" colspan="3">Click Refresh to load data.</td></tr></tbody>
+            </table>
+        </div>
+        <div class="statusbar" id="s-auctions">Ready.</div>
+    </div>
+
+    <!-- ── Sessions ── -->
+    <div id="pane-sessions" class="tab-pane">
+        <div class="filters">
+            <label>From</label>
+            <input type="date" id="f-sessions-from_date">
+            <label>To</label>
+            <input type="date" id="f-sessions-to_date">
+            <div class="sep"></div>
+            <label>Limit</label>
+            <select id="f-sessions-limit"><option>50</option><option selected>100</option><option>250</option><option>500</option></select>
+            <button class="btn-refresh" onclick="load('sessions')">&#8635; Refresh</button>
+        </div>
+        <div class="table-wrap">
+            <table id="t-sessions">
+                <thead><tr>
+                    <th>#</th><th>Connected</th><th>Disconnected</th>
+                    <th>Duration</th><th>Reason</th>
+                </tr></thead>
+                <tbody><tr><td class="msg-cell" colspan="5">Click Refresh to load data.</td></tr></tbody>
+            </table>
+        </div>
+        <div class="statusbar" id="s-sessions">Ready.</div>
+    </div>
+
+    <!-- ── Money Log ── -->
+    <div id="pane-money_log" class="tab-pane">
+        <div class="filters">
+            <label>Player</label>
+            <input type="text" id="f-money_log-player" placeholder="search name…">
+            <label>From</label>
+            <input type="date" id="f-money_log-from_date">
+            <label>To</label>
+            <input type="date" id="f-money_log-to_date">
+            <div class="sep"></div>
+            <label>Limit</label>
+            <select id="f-money_log-limit"><option>50</option><option selected>100</option><option>250</option><option>500</option></select>
+            <button class="btn-refresh" onclick="load('money_log')">&#8635; Refresh</button>
+        </div>
+        <div class="table-wrap">
+            <table id="t-money_log">
+                <thead><tr><th>#</th><th>Player</th><th>Given At</th></tr></thead>
+                <tbody><tr><td class="msg-cell" colspan="3">Click Refresh to load data.</td></tr></tbody>
+            </table>
+        </div>
+        <div class="statusbar" id="s-money_log">Ready.</div>
+    </div>
+
+    <!-- ── Heal Log ── -->
+    <div id="pane-heal_log" class="tab-pane">
+        <div class="filters">
+            <label>Player</label>
+            <input type="text" id="f-heal_log-player" placeholder="search name…">
+            <label>From</label>
+            <input type="date" id="f-heal_log-from_date">
+            <label>To</label>
+            <input type="date" id="f-heal_log-to_date">
+            <div class="sep"></div>
+            <label>Limit</label>
+            <select id="f-heal_log-limit"><option>50</option><option selected>100</option><option>250</option><option>500</option></select>
+            <button class="btn-refresh" onclick="load('heal_log')">&#8635; Refresh</button>
+        </div>
+        <div class="table-wrap">
+            <table id="t-heal_log">
+                <thead><tr><th>#</th><th>Player</th><th>Healed At</th></tr></thead>
+                <tbody><tr><td class="msg-cell" colspan="3">Click Refresh to load data.</td></tr></tbody>
+            </table>
+        </div>
+        <div class="statusbar" id="s-heal_log">Ready.</div>
+    </div>
+
+</div><!-- #content -->
+
+<script>
+// ── Tab switching ────────────────────────────────────────────────────────────
+
+function showTab(btn, name) {
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+    document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
+    btn.classList.add('active');
+    document.getElementById('pane-' + name).classList.add('active');
+}
+
+// ── Formatting helpers ───────────────────────────────────────────────────────
+
+function fmtDate(iso) {
+    if (!iso) return '<span class="dim">—</span>';
+    try {
+        // SQLite stores UTC without timezone marker — append Z so JS parses it correctly
+        const s = iso.includes('T') ? iso : iso.replace(' ', 'T');
+        return new Date(s + (s.endsWith('Z') ? '' : 'Z')).toLocaleString();
+    } catch { return iso; }
+}
+
+function fmtDuration(a, b) {
+    if (!a || !b) return '<span class="dim">—</span>';
+    const secs = Math.round((new Date(b.replace(' ','T')+'Z') - new Date(a.replace(' ','T')+'Z')) / 1000);
+    if (secs < 0)    return '<span class="dim">—</span>';
+    if (secs < 60)   return secs + 's';
+    if (secs < 3600) { const m = Math.floor(secs/60), s = secs%60; return m+'m '+(s?s+'s':''); }
+    const h = Math.floor(secs/3600), m = Math.floor((secs%3600)/60);
+    return h+'h '+(m?m+'m':'');
+}
+
+function esc(v) {
+    if (v == null || v === '') return '<span class="dim">—</span>';
+    return String(v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+
+// ── Row renderers ────────────────────────────────────────────────────────────
+
+const RENDERERS = {
+    players(rows, span) {
+        if (!rows.length) return `<tr><td class="msg-cell" colspan="${span}">No results.</td></tr>`;
+        return rows.map(r => `<tr>
+            <td>${esc(r.username)}</td>
+            <td class="center">${esc(r.command_count)}</td>
+            <td class="dim">${fmtDate(r.first_seen)}</td>
+            <td class="dim">${fmtDate(r.last_seen)}</td>
+            <td>${esc(r.last_alignment)}</td>
+            <td>${esc(r.last_lawful_status)}</td>
+        </tr>`).join('');
+    },
+    commands(rows, span) {
+        if (!rows.length) return `<tr><td class="msg-cell" colspan="${span}">No results.</td></tr>`;
+        return rows.map(r => `<tr>
+            <td class="dim">${fmtDate(r.received_at)}</td>
+            <td>${esc(r.player)}</td>
+            <td>${esc(r.command)}</td>
+            <td class="wrap">${esc(r.arguments)}</td>
+        </tr>`).join('');
+    },
+    gossips(rows, span) {
+        if (!rows.length) return `<tr><td class="msg-cell" colspan="${span}">No results.</td></tr>`;
+        return rows.map(r => `<tr>
+            <td class="dim">${fmtDate(r.received_at)}</td>
+            <td>${esc(r.sender)}</td>
+            <td class="wrap">${esc(r.message)}</td>
+        </tr>`).join('');
+    },
+    auctions(rows, span) {
+        if (!rows.length) return `<tr><td class="msg-cell" colspan="${span}">No results.</td></tr>`;
+        return rows.map(r => `<tr>
+            <td class="dim">${fmtDate(r.received_at)}</td>
+            <td>${esc(r.sender)}</td>
+            <td class="wrap">${esc(r.message)}</td>
+        </tr>`).join('');
+    },
+    sessions(rows, span) {
+        if (!rows.length) return `<tr><td class="msg-cell" colspan="${span}">No results.</td></tr>`;
+        return rows.map(r => `<tr>
+            <td class="dim">${esc(r.id)}</td>
+            <td class="dim">${fmtDate(r.connected_at)}</td>
+            <td class="dim">${fmtDate(r.disconnected_at)}</td>
+            <td>${fmtDuration(r.connected_at, r.disconnected_at)}</td>
+            <td>${esc(r.disconnect_reason)}</td>
+        </tr>`).join('');
+    },
+    money_log(rows, span) {
+        if (!rows.length) return `<tr><td class="msg-cell" colspan="${span}">No results.</td></tr>`;
+        return rows.map(r => `<tr>
+            <td class="dim">${esc(r.id)}</td>
+            <td>${esc(r.player)}</td>
+            <td class="dim">${fmtDate(r.given_at)}</td>
+        </tr>`).join('');
+    },
+    heal_log(rows, span) {
+        if (!rows.length) return `<tr><td class="msg-cell" colspan="${span}">No results.</td></tr>`;
+        return rows.map(r => `<tr>
+            <td class="dim">${esc(r.id)}</td>
+            <td>${esc(r.player)}</td>
+            <td class="dim">${fmtDate(r.healed_at)}</td>
+        </tr>`).join('');
+    },
+};
+
+// ── Data loader ──────────────────────────────────────────────────────────────
+
+async function load(tab) {
+    const tbody  = document.querySelector('#t-' + tab + ' tbody');
+    const status = document.getElementById('s-' + tab);
+    const span   = document.querySelector('#t-' + tab + ' thead tr').children.length;
+
+    tbody.innerHTML  = `<tr><td class="msg-cell" colspan="${span}">Loading…</td></tr>`;
+    status.innerHTML = 'Loading…';
+
+    // Collect filter values for this tab (inputs are named f-{tab}-{param})
+    const params = new URLSearchParams();
+    document.querySelectorAll(`[id^="f-${tab}-"]`).forEach(el => {
+        const key = el.id.replace(`f-${tab}-`, '');
+        const val = el.value.trim();
+        if (val) params.set(key, val);
+    });
+
+    try {
+        const resp = await fetch(`/api/${tab}?${params}`);
+        if (!resp.ok) throw new Error('HTTP ' + resp.status);
+        const data = await resp.json();
+        tbody.innerHTML  = RENDERERS[tab](data.rows, span);
+        const more = data.total > data.count
+            ? ` — <b>${data.total.toLocaleString()}</b> total, showing first <b>${data.count.toLocaleString()}</b>`
+            : '';
+        status.innerHTML = `<b>${data.count.toLocaleString()}</b> row${data.count !== 1 ? 's' : ''}${more}.`;
+    } catch (err) {
+        tbody.innerHTML  = `<tr><td class="msg-cell" colspan="${span}">Error: ${esc(err.message)}</td></tr>`;
+        status.innerHTML = 'Error loading data.';
+    }
+}
+
+// ── Enter key in filter inputs triggers refresh ──────────────────────────────
+
+document.querySelectorAll('.filters input').forEach(el => {
+    el.addEventListener('keydown', e => {
+        if (e.key !== 'Enter') return;
+        const pane = el.closest('.tab-pane');
+        if (pane) load(pane.id.replace('pane-', ''));
+    });
+});
+</script>
+</body>
+</html>

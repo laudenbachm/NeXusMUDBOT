@@ -7,7 +7,7 @@ Commands handled here:
   @help    - Send the player a list of available bot commands
   @stats   - Send the player their usage stats from the database
 
-Version: 2026.03.22 8:00P
+Version: 2026.03.31 12:00P
 Created with Love <3 by Mark Laudenbach in Iowa USA!
 """
 
@@ -36,11 +36,12 @@ async def cmd_discord(bot, player: str, args: str):
 
 @command("@help")
 async def cmd_help(bot, player: str, args: str):
-    """Send the player a list of all registered bot commands with usage hints."""
-    await bot.send(
-        f"/{player} Commands: @saint @good @neutral @evil <points> "
-        f"@retrain @lawful @unlawful @discord @stats @help\r"
-    )
+    """Send the player a list of all enabled bot commands."""
+    enabled = [
+        name for name in cmd_registry.list_commands()
+        if bot.config.getboolean('commands', name.lstrip('@').lower(), fallback=True)
+    ]
+    await bot.send(f"/{player} Commands: {' '.join(enabled)}\r")
     logger.info(f"Sent help list to {player}")
 
 

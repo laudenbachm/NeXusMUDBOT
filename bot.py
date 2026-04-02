@@ -16,7 +16,7 @@ Usage:
     python bot.py --headless         # Run headless (web terminal URL printed to console)
     python bot.py --config mybot.cfg # Use a different config file
 
-Version: 2026.03.29 11:30P
+Version: 2026.03.31 12:00P
 Created with Love <3 by Mark Laudenbach in Iowa USA!
 """
 

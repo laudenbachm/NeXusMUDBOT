@@ -4,18 +4,20 @@
 #   NeXusMUDBOT       - main bot (web terminal + headless modes)
 #   NeXusMUDBOT-setup - interactive setup wizard
 #
-# Output is placed in dist/NeXusMUDBOT/ as a folder distribution.
-# Users copy the entire dist/NeXusMUDBOT/ folder to their machine.
+# Output is placed in dist/NeXusMUDBOT-VERSION/ as a folder distribution.
+# Users copy the entire dist/NeXusMUDBOT-VERSION/ folder to their machine.
 # config.cfg (written by setup wizard) lives alongside the executables.
 #
 # Build:
 #   pyinstaller nexusmudbot.spec
 #
-# Version: 2026.03.29 11:30P
+# Version: 2026.03.31 12:00P
 # Created with Love <3 by Mark Laudenbach in Iowa USA!
 # =============================================================================
 
 import sys
+
+VERSION = '1.1.0'
 
 # Shared hidden imports needed by the main bot executable
 HIDDEN = [
@@ -43,14 +45,17 @@ HIDDEN = [
     'commands.registry',
     'commands.alignment',
     'commands.info',
+    'commands.money',
+    'commands.heal',
     'web.server',
 ]
 
 # terminal.html must travel with the exe so the web server can serve it.
 # PyInstaller places it at _internal/web/terminal.html inside the dist folder.
 BOT_DATAS = [
-    ('web/terminal.html', 'web'),
-    ('web/favicon.ico',   'web'),
+    ('web/terminal.html',  'web'),
+    ('web/favicon.ico',    'web'),
+    ('web/dashboard.html', 'web'),
 ]
 
 WIN_ICON = 'icon/Windows Multi.ico'
@@ -142,5 +147,5 @@ coll = COLLECT(
     strip       = False,
     upx         = False,
     upx_exclude = [],
-    name        = 'NeXusMUDBOT',
+    name        = f'NeXusMUDBOT-{VERSION}',
 )

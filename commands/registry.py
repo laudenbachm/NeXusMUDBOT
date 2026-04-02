@@ -9,12 +9,12 @@ To add a new command:
 
 That's it. No other changes needed.
 
-Version: 2026.03.22 8:00P
+Version: 2026.03.31 12:00P
 Created with Love <3 by Mark Laudenbach in Iowa USA!
 """
 
 import logging
-from typing import Callable, Dict
+from typing import Callable, Dict, Optional
 
 logger = logging.getLogger('mudbot.commands')
 
@@ -59,12 +59,23 @@ async def dispatch(bot, command_name: str, player: str, args: str) -> bool:
     handler = _REGISTRY.get(command_name.lower())
 
     if handler:
+        # Check if command is enabled in config [commands] section (defaults to enabled)
+        cfg_key = command_name.lstrip('@').lower()
+        if not bot.config.getboolean('commands', cfg_key, fallback=True):
+            logger.info(f"Command '{command_name}' from '{player}' is disabled in config, ignoring")
+            return False
         logger.info(f"Command '{command_name}' from '{player}' args='{args}'")
         await handler(bot, player, args)
         return True
 
     logger.warning(f"Unknown command '{command_name}' from '{player}'")
     return False
+
+
+def register_command(name: str, func: Callable):
+    """Register a command handler without using the decorator (for config-driven command names)."""
+    _REGISTRY[name.lower()] = func
+    logger.debug(f"Command registered: {name}")
 
 
 def list_commands() -> list:

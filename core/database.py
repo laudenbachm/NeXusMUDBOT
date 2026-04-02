@@ -5,21 +5,25 @@ the database is a single .db file in the bot directory, created automatically
 on first run.
 
 Tables created automatically on first run:
-  sessions   - bot uptime and disconnect tracking
-  players    - every player the bot has interacted with
-  commands   - every bot command received, who sent it, when
-  telepaths  - all telepath messages (not just bot commands)
-  gossips    - all public gossip messages from all players
-  game_log   - raw parsed game output lines (reserved, not currently written)
+  sessions        - bot uptime and disconnect tracking
+  players         - every player the bot has interacted with
+  commands        - every bot command received, who sent it, when
+  telepaths       - all telepath messages (not just bot commands)
+  gossips         - all public gossip messages from all players
+  auctions        - all public auction messages from all players
+  game_log        - raw parsed game output lines (reserved, not currently written)
+  room_occupants  - players currently in the same room as the bot
+  money_log       - free coin grant history per player
+  heal_log        - heal cast history per player
 
-Version: 2026.03.30 12:00A
+Version: 2026.03.31 12:00P
 Created with Love <3 by Mark Laudenbach in Iowa USA!
 """
 
 import logging
 import os
 import sys
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Optional
 
 import aiosqlite
@@ -163,6 +167,31 @@ class Database:
                 ON game_log (logged_at);
             CREATE INDEX IF NOT EXISTS idx_game_log_type
                 ON game_log (line_type);
+
+            CREATE TABLE IF NOT EXISTS room_occupants (
+                player     TEXT PRIMARY KEY,
+                entered_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS money_log (
+                id       INTEGER PRIMARY KEY AUTOINCREMENT,
+                player   TEXT NOT NULL,
+                given_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_money_log_player
+                ON money_log (player);
+            CREATE INDEX IF NOT EXISTS idx_money_log_given
+                ON money_log (given_at);
+
+            CREATE TABLE IF NOT EXISTS heal_log (
+                id        INTEGER PRIMARY KEY AUTOINCREMENT,
+                player    TEXT NOT NULL,
+                healed_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_heal_log_player
+                ON heal_log (player);
+            CREATE INDEX IF NOT EXISTS idx_heal_log_healed
+                ON heal_log (healed_at);
         """)
         await self.conn.commit()
         logger.info("Database tables verified.")
@@ -330,6 +359,366 @@ class Database:
             await self.conn.commit()
             return True
         return False
+
+    # -------------------------------------------------------------------------
+    # Room Occupant Tracking
+    # -------------------------------------------------------------------------
+
+    async def add_room_occupant(self, player: str):
+        """Insert or update a player in the room_occupants table."""
+        await self.conn.execute(
+            "INSERT OR REPLACE INTO room_occupants (player, entered_at) VALUES (?, ?)",
+            (player, datetime.utcnow().isoformat())
+        )
+        await self.conn.commit()
+
+    async def remove_room_occupant(self, player: str):
+        """Remove a player from the room_occupants table."""
+        await self.conn.execute(
+            "DELETE FROM room_occupants WHERE player = ?", (player,)
+        )
+        await self.conn.commit()
+
+    async def clear_room_occupants(self):
+        """Remove all rows from room_occupants (called on reconnect or when room is empty)."""
+        await self.conn.execute("DELETE FROM room_occupants")
+        await self.conn.commit()
+
+    async def sync_room_occupants(self, players: list):
+        """
+        Replace the entire room_occupants table with the given player list.
+        Called when a 'look' response provides a definitive 'Also here:' snapshot.
+        """
+        await self.conn.execute("DELETE FROM room_occupants")
+        now = datetime.utcnow().isoformat()
+        for player in players:
+            await self.conn.execute(
+                "INSERT INTO room_occupants (player, entered_at) VALUES (?, ?)",
+                (player, now)
+            )
+        await self.conn.commit()
+
+    # -------------------------------------------------------------------------
+    # Money / Free Coin Tracking
+    # -------------------------------------------------------------------------
+
+    async def can_receive_money(self, player: str, limit: str,
+                                interval_amount: int, interval_unit: str):
+        """
+        Check whether a player is allowed to receive free coins right now.
+
+        Args:
+            player:          Player name.
+            limit:           'none' (unlimited), 'once' (ever), or 'interval'.
+            interval_amount: Number of hours or days between allowed requests.
+            interval_unit:   'hours' or 'days'.
+
+        Returns:
+            (True, None) if the player may receive coins.
+            (False, reason_str) if they may not, with a player-facing message.
+        """
+        if limit == 'none':
+            return True, None
+
+        cur = await self.conn.execute(
+            "SELECT given_at FROM money_log WHERE player = ? ORDER BY given_at DESC LIMIT 1",
+            (player,)
+        )
+        row = await cur.fetchone()
+
+        if limit == 'once':
+            if row:
+                return False, "You have already received your free coins."
+            return True, None
+
+        if limit == 'interval':
+            if not row:
+                return True, None
+            last_given = datetime.fromisoformat(row[0])
+            if interval_unit == 'days':
+                delta = timedelta(days=interval_amount)
+            else:
+                delta = timedelta(hours=interval_amount)
+            next_available = last_given + delta
+            now = datetime.utcnow()
+            if now >= next_available:
+                return True, None
+            remaining    = next_available - now
+            hours_left   = int(remaining.total_seconds() // 3600)
+            minutes_left = int((remaining.total_seconds() % 3600) // 60)
+            wait = f"{hours_left}h {minutes_left}m" if hours_left > 0 else f"{minutes_left}m"
+            return False, f"You can receive free coins again in {wait}."
+
+        # Unknown limit type — allow by default
+        return True, None
+
+    async def log_money_given(self, player: str):
+        """Record that free coins were given to a player."""
+        await self.conn.execute(
+            "INSERT INTO money_log (player, given_at) VALUES (?, ?)",
+            (player, datetime.utcnow().isoformat())
+        )
+        await self.conn.commit()
+
+    # -------------------------------------------------------------------------
+    # Heal Tracking
+    # -------------------------------------------------------------------------
+
+    async def can_receive_heal(self, player: str, cooldown_amount: int, cooldown_unit: str):
+        """
+        Check whether a player is allowed to receive a heal right now.
+
+        Args:
+            player:          Player name.
+            cooldown_amount: Number of time units between allowed heals. 0 = no limit.
+            cooldown_unit:   'seconds', 'minutes', 'hours', or 'days'.
+
+        Returns:
+            (True, None) if the player may be healed.
+            (False, reason_str) if they must wait, with a player-facing message.
+        """
+        if cooldown_amount <= 0:
+            return True, None
+
+        cur = await self.conn.execute(
+            "SELECT healed_at FROM heal_log WHERE player = ? ORDER BY healed_at DESC LIMIT 1",
+            (player,)
+        )
+        row = await cur.fetchone()
+        if not row:
+            return True, None
+
+        last_healed = datetime.fromisoformat(row[0])
+        unit_map = {
+            'seconds': timedelta(seconds=cooldown_amount),
+            'minutes': timedelta(minutes=cooldown_amount),
+            'hours':   timedelta(hours=cooldown_amount),
+            'days':    timedelta(days=cooldown_amount),
+        }
+        delta          = unit_map.get(cooldown_unit, timedelta(minutes=cooldown_amount))
+        next_available = last_healed + delta
+        now            = datetime.utcnow()
+
+        if now >= next_available:
+            return True, None
+
+        remaining     = next_available - now
+        total_secs    = int(remaining.total_seconds())
+        if total_secs < 60:
+            wait = f"{total_secs}s"
+        elif total_secs < 3600:
+            mins = total_secs // 60
+            secs = total_secs % 60
+            wait = f"{mins}m {secs}s" if secs else f"{mins}m"
+        else:
+            hours = total_secs // 3600
+            mins  = (total_secs % 3600) // 60
+            wait  = f"{hours}h {mins}m" if mins else f"{hours}h"
+
+        return False, f"You can be healed again in {wait}."
+
+    async def log_heal_given(self, player: str):
+        """Record that a heal was cast on a player."""
+        await self.conn.execute(
+            "INSERT INTO heal_log (player, healed_at) VALUES (?, ?)",
+            (player, datetime.utcnow().isoformat())
+        )
+        await self.conn.commit()
+
+    # -------------------------------------------------------------------------
+    # Dashboard Query Methods
+    # -------------------------------------------------------------------------
+
+    async def query_players(self, player: str = None, limit: int = 100):
+        """
+        Fetch player records for the dashboard with an optional name filter.
+        Returns (rows, total) where total is the full matching count before the limit.
+        """
+        where, params = [], []
+        if player:
+            where.append("username LIKE ?")
+            params.append(f"%{player}%")
+        clause    = (" WHERE " + " AND ".join(where)) if where else ""
+        count_sql = f"SELECT COUNT(*) FROM players{clause}"
+        data_sql  = (
+            f"SELECT id, username, command_count, first_seen, last_seen, "
+            f"last_alignment, last_lawful_status FROM players{clause} "
+            f"ORDER BY last_seen DESC LIMIT ?"
+        )
+        cur   = await self.conn.execute(count_sql, params)
+        total = (await cur.fetchone())[0]
+        cur   = await self.conn.execute(data_sql, params + [min(limit, 500)])
+        rows  = [dict(r) for r in await cur.fetchall()]
+        return rows, total
+
+    async def query_commands(self, player: str = None, command: str = None,
+                             from_date: str = None, to_date: str = None,
+                             limit: int = 100):
+        """
+        Fetch command log records for the dashboard with optional filters.
+        Returns (rows, total).
+        """
+        where, params = [], []
+        if player:
+            where.append("player LIKE ?")
+            params.append(f"%{player}%")
+        if command:
+            where.append("command LIKE ?")
+            params.append(f"%{command}%")
+        if from_date:
+            where.append("received_at >= ?")
+            params.append(from_date)
+        if to_date:
+            where.append("received_at <= ?")
+            params.append(to_date + "T23:59:59")
+        clause    = (" WHERE " + " AND ".join(where)) if where else ""
+        count_sql = f"SELECT COUNT(*) FROM commands{clause}"
+        data_sql  = (
+            f"SELECT id, received_at, player, command, arguments "
+            f"FROM commands{clause} ORDER BY received_at DESC LIMIT ?"
+        )
+        cur   = await self.conn.execute(count_sql, params)
+        total = (await cur.fetchone())[0]
+        cur   = await self.conn.execute(data_sql, params + [min(limit, 500)])
+        rows  = [dict(r) for r in await cur.fetchall()]
+        return rows, total
+
+    async def query_gossips(self, player: str = None, from_date: str = None,
+                            to_date: str = None, limit: int = 100):
+        """
+        Fetch gossip records for the dashboard with optional filters.
+        Returns (rows, total).
+        """
+        where, params = [], []
+        if player:
+            where.append("sender LIKE ?")
+            params.append(f"%{player}%")
+        if from_date:
+            where.append("received_at >= ?")
+            params.append(from_date)
+        if to_date:
+            where.append("received_at <= ?")
+            params.append(to_date + "T23:59:59")
+        clause    = (" WHERE " + " AND ".join(where)) if where else ""
+        count_sql = f"SELECT COUNT(*) FROM gossips{clause}"
+        data_sql  = (
+            f"SELECT id, received_at, sender, message "
+            f"FROM gossips{clause} ORDER BY received_at DESC LIMIT ?"
+        )
+        cur   = await self.conn.execute(count_sql, params)
+        total = (await cur.fetchone())[0]
+        cur   = await self.conn.execute(data_sql, params + [min(limit, 500)])
+        rows  = [dict(r) for r in await cur.fetchall()]
+        return rows, total
+
+    async def query_auctions(self, player: str = None, from_date: str = None,
+                             to_date: str = None, limit: int = 100):
+        """
+        Fetch auction records for the dashboard with optional filters.
+        Returns (rows, total).
+        """
+        where, params = [], []
+        if player:
+            where.append("sender LIKE ?")
+            params.append(f"%{player}%")
+        if from_date:
+            where.append("received_at >= ?")
+            params.append(from_date)
+        if to_date:
+            where.append("received_at <= ?")
+            params.append(to_date + "T23:59:59")
+        clause    = (" WHERE " + " AND ".join(where)) if where else ""
+        count_sql = f"SELECT COUNT(*) FROM auctions{clause}"
+        data_sql  = (
+            f"SELECT id, received_at, sender, message "
+            f"FROM auctions{clause} ORDER BY received_at DESC LIMIT ?"
+        )
+        cur   = await self.conn.execute(count_sql, params)
+        total = (await cur.fetchone())[0]
+        cur   = await self.conn.execute(data_sql, params + [min(limit, 500)])
+        rows  = [dict(r) for r in await cur.fetchall()]
+        return rows, total
+
+    async def query_sessions(self, from_date: str = None, to_date: str = None,
+                             limit: int = 100):
+        """
+        Fetch session records for the dashboard with optional date filters.
+        Returns (rows, total).
+        """
+        where, params = [], []
+        if from_date:
+            where.append("connected_at >= ?")
+            params.append(from_date)
+        if to_date:
+            where.append("connected_at <= ?")
+            params.append(to_date + "T23:59:59")
+        clause    = (" WHERE " + " AND ".join(where)) if where else ""
+        count_sql = f"SELECT COUNT(*) FROM sessions{clause}"
+        data_sql  = (
+            f"SELECT id, connected_at, disconnected_at, disconnect_reason "
+            f"FROM sessions{clause} ORDER BY connected_at DESC LIMIT ?"
+        )
+        cur   = await self.conn.execute(count_sql, params)
+        total = (await cur.fetchone())[0]
+        cur   = await self.conn.execute(data_sql, params + [min(limit, 500)])
+        rows  = [dict(r) for r in await cur.fetchall()]
+        return rows, total
+
+    async def query_money_log(self, player: str = None, from_date: str = None,
+                              to_date: str = None, limit: int = 100):
+        """
+        Fetch money/free-coin grant records for the dashboard with optional filters.
+        Returns (rows, total).
+        """
+        where, params = [], []
+        if player:
+            where.append("player LIKE ?")
+            params.append(f"%{player}%")
+        if from_date:
+            where.append("given_at >= ?")
+            params.append(from_date)
+        if to_date:
+            where.append("given_at <= ?")
+            params.append(to_date + "T23:59:59")
+        clause    = (" WHERE " + " AND ".join(where)) if where else ""
+        count_sql = f"SELECT COUNT(*) FROM money_log{clause}"
+        data_sql  = (
+            f"SELECT id, player, given_at "
+            f"FROM money_log{clause} ORDER BY given_at DESC LIMIT ?"
+        )
+        cur   = await self.conn.execute(count_sql, params)
+        total = (await cur.fetchone())[0]
+        cur   = await self.conn.execute(data_sql, params + [min(limit, 500)])
+        rows  = [dict(r) for r in await cur.fetchall()]
+        return rows, total
+
+    async def query_heal_log(self, player: str = None, from_date: str = None,
+                             to_date: str = None, limit: int = 100):
+        """
+        Fetch heal log records for the dashboard with optional filters.
+        Returns (rows, total).
+        """
+        where, params = [], []
+        if player:
+            where.append("player LIKE ?")
+            params.append(f"%{player}%")
+        if from_date:
+            where.append("healed_at >= ?")
+            params.append(from_date)
+        if to_date:
+            where.append("healed_at <= ?")
+            params.append(to_date + "T23:59:59")
+        clause    = (" WHERE " + " AND ".join(where)) if where else ""
+        count_sql = f"SELECT COUNT(*) FROM heal_log{clause}"
+        data_sql  = (
+            f"SELECT id, player, healed_at "
+            f"FROM heal_log{clause} ORDER BY healed_at DESC LIMIT ?"
+        )
+        cur   = await self.conn.execute(count_sql, params)
+        total = (await cur.fetchone())[0]
+        cur   = await self.conn.execute(data_sql, params + [min(limit, 500)])
+        rows  = [dict(r) for r in await cur.fetchall()]
+        return rows, total
 
     async def log_game_line(self, line: str, line_type: str = 'general'):
         """

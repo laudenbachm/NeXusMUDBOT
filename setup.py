@@ -8,7 +8,7 @@ Usage:
     python setup.py            # Run the full setup wizard
     python setup.py --skip     # Skip setup (exit immediately, nothing written)
 
-Version: 2026.03.30 12:30A
+Version: 2026.03.31 12:00P
 Created with Love <3 by Mark Laudenbach in Iowa USA!
 """
 
@@ -241,6 +241,128 @@ def setup_bot(cfg: ConfigParser, out: ConfigParser):
     out.set('bot', 'web_port',           web_port)
 
 
+def setup_commands(cfg: ConfigParser, out: ConfigParser, freecoin_key: str, heal_key: str):
+    """Ask the sysop which bot commands to enable or disable."""
+    section("Command Toggles")
+    print("  Enable or disable individual bot commands.")
+    print("  Disabled commands are silently ignored when players use them.")
+    print()
+
+    # Fixed commands (registered by decorator — key is the command name minus @)
+    fixed = [
+        ('saint',    'saint'),
+        ('good',     'good'),
+        ('neutral',  'neutral'),
+        ('evil',     'evil'),
+        ('retrain',  'retrain'),
+        ('lawful',   'lawful'),
+        ('unlawful', 'unlawful'),
+        ('discord',  'discord'),
+        ('help',     'help'),
+        ('stats',    'stats'),
+    ]
+    # Config-driven commands — key is derived from the configured command name
+    configurable = [
+        (freecoin_key, f'@{freecoin_key} (free coins)'),
+        (heal_key,     f'@{heal_key} (heal)'),
+    ]
+
+    for key, label in fixed + configurable:
+        current = get(cfg, 'commands', key, 'true').lower() in ('true', '1', 'yes')
+        enabled = ask_bool(f"Enable @{label}?", default=current)
+        out.set('commands', key, 'true' if enabled else 'false')
+
+
+def setup_room(cfg: ConfigParser, out: ConfigParser):
+    """Collect the room location settings used by room-required commands."""
+    section("Room Settings")
+    print("  Commands like @freecoin and @heal require the player to be in the same")
+    print("  room as the bot. If they are not, the bot tells them where to find it.")
+    print()
+
+    room_name    = ask("Bot's current room name",
+                       get(cfg, 'room', 'room_name', 'Temple, Halls of the Dead'))
+    room_message = ask('Navigation hint shown to players (e.g. Type "sys goto sil" to meet me.)',
+                       get(cfg, 'room', 'room_message', ''))
+
+    out.set('room', 'room_name',    room_name)
+    out.set('room', 'room_message', room_message)
+
+
+def setup_givemoney(cfg: ConfigParser, out: ConfigParser) -> str:
+    """
+    Collect free coin command settings.
+    Returns the command key (command name minus @) for use in [commands].
+    """
+    section("Free Coin Command (@freecoin)")
+    print("  Gives a player free in-game currency when they are in the same room.")
+    print()
+
+    command  = ask("Player command (e.g. @freecoin)",
+                   get(cfg, 'givemoney', 'command', '@freecoin'))
+    currency = ask("Currency name (e.g. Runic Coin, Plat, Gold)",
+                   get(cfg, 'givemoney', 'currency', 'Runic Coin'))
+    amount   = ask("Amount to give per request",
+                   get(cfg, 'givemoney', 'amount', '1'))
+
+    print()
+    print("  Limit: none = unlimited | once = one time ever | interval = once per time window")
+    limit = ask("Limit type (none / once / interval)",
+                get(cfg, 'givemoney', 'limit', 'interval')).lower()
+
+    interval_amount = get(cfg, 'givemoney', 'interval_amount', '24')
+    interval_unit   = get(cfg, 'givemoney', 'interval_unit',   'hours')
+    if limit == 'interval':
+        print()
+        interval_amount = ask("Interval amount (number)",         interval_amount)
+        interval_unit   = ask("Interval unit (hours / days)",     interval_unit).lower()
+
+    out.set('givemoney', 'command',         command)
+    out.set('givemoney', 'currency',        currency)
+    out.set('givemoney', 'amount',          amount)
+    out.set('givemoney', 'limit',           limit)
+    out.set('givemoney', 'interval_amount', interval_amount)
+    out.set('givemoney', 'interval_unit',   interval_unit)
+
+    return command.lstrip('@').lower()
+
+
+def setup_heal(cfg: ConfigParser, out: ConfigParser) -> str:
+    """
+    Collect heal command settings.
+    Returns the command key (command name minus @) for use in [commands].
+    """
+    section("Heal Command (@heal)")
+    print("  Casts a healing spell on a player who is in the same room as the bot.")
+    print("  Use {player} in the spell command as the placeholder for the player's name.")
+    print()
+
+    command       = ask("Player command (e.g. @heal)",
+                        get(cfg, 'heal', 'command', '@heal'))
+    spell_command = ask('In-game spell command (e.g. cast "heal" {player})',
+                        get(cfg, 'heal', 'spell_command', 'cast "heal" {player}'))
+
+    print()
+    print("  Set cooldown to 0 for no limit (players can request heals any time).")
+    cooldown_amount = ask("Cooldown amount (0 = no limit)",
+                          get(cfg, 'heal', 'cooldown_amount', '30'))
+    cooldown_unit   = ask("Cooldown unit (seconds / minutes / hours / days)",
+                          get(cfg, 'heal', 'cooldown_unit', 'minutes')).lower()
+
+    print()
+    heal_message = ask("Message sent to player after healing",
+                       get(cfg, 'heal', 'heal_message',
+                           'You have been healed. The bill is in the mail.'))
+
+    out.set('heal', 'command',         command)
+    out.set('heal', 'spell_command',   spell_command)
+    out.set('heal', 'cooldown_amount', cooldown_amount)
+    out.set('heal', 'cooldown_unit',   cooldown_unit)
+    out.set('heal', 'heal_message',    heal_message)
+
+    return command.lstrip('@').lower()
+
+
 def setup_discord(cfg: ConfigParser, out: ConfigParser):
     """Collect Discord integration settings."""
     section("Discord Integration")
@@ -276,19 +398,24 @@ def write_config(out: ConfigParser):
     Uses a hand-written template so the output file stays readable and
     matches the style of config.cfg.example.
     """
-    bbs  = dict(out['bbs'])
-    game = dict(out['game'])
-    seq  = dict(out['login_sequence'])
-    ar   = dict(out['always_respond'])
-    bot  = dict(out['bot'])
+    bbs       = dict(out['bbs'])
+    game      = dict(out['game'])
+    seq       = dict(out['login_sequence'])
+    ar        = dict(out['always_respond'])
+    bot       = dict(out['bot'])
+    cmds      = dict(out['commands'])
+    room      = dict(out['room'])
+    givemoney = dict(out['givemoney'])
+    heal      = dict(out['heal'])
 
-    login_steps   = '\n'.join(f'{k} = {v}' for k, v in sorted(seq.items()))
+    login_steps    = '\n'.join(f'{k} = {v}' for k, v in sorted(seq.items()))
     always_prompts = '\n'.join(f'{k} = {v}' for k, v in sorted(ar.items()))
+    cmd_lines      = '\n'.join(f'{k} = {v}' for k, v in sorted(cmds.items()))
 
     content = f"""\
 # =============================================================================
 # NeXusMUDBOT Configuration File
-# Version: 2026.03.30 12:30A
+# Version: 2026.03.31 12:00P
 # Created with Love <3 by Mark Laudenbach in Iowa USA!
 #
 # Edit this file to change bot settings, or run setup.py to use the wizard.
@@ -379,6 +506,55 @@ gossip_ad_interval = {bot['gossip_ad_interval']}
 # Welcome message sent once via telepath to new players when they first enter the realm.
 # Placeholders: {{username}} {{game_name}} {{discord_link}}. Leave blank to disable.
 welcome_message = {bot['welcome_message']}
+
+
+# -----------------------------------------------------------------------------
+# Command Toggles
+# Set any command to false to disable it. Disabled commands are silently
+# ignored when players use them and are excluded from the @help list.
+# All commands default to enabled if not listed here.
+# -----------------------------------------------------------------------------
+[commands]
+{cmd_lines}
+
+
+# -----------------------------------------------------------------------------
+# Room Settings
+# Used by commands that require the player to be in the same room as the bot.
+# -----------------------------------------------------------------------------
+[room]
+room_name    = {room['room_name']}
+room_message = {room['room_message']}
+
+
+# -----------------------------------------------------------------------------
+# Heal Command Settings
+# spell_command: in-game command to run. Use {{player}} as the target placeholder.
+#   Examples: cast "heal" {{player}}  |  chant cure {{player}}
+# cooldown_amount: 0 = no cooldown (unlimited heals)
+# cooldown_unit: seconds | minutes | hours | days
+# -----------------------------------------------------------------------------
+[heal]
+command         = {heal['command']}
+spell_command   = {heal['spell_command']}
+cooldown_amount = {heal['cooldown_amount']}
+cooldown_unit   = {heal['cooldown_unit']}
+heal_message    = {heal['heal_message']}
+
+
+# -----------------------------------------------------------------------------
+# Free Coin Command Settings
+# currency: name used in the in-game give command (e.g. Runic Coin, Plat, Gold)
+# limit: none = unlimited | once = one time ever | interval = once per time window
+# interval_amount / interval_unit: used only when limit = interval
+# -----------------------------------------------------------------------------
+[givemoney]
+command          = {givemoney['command']}
+currency         = {givemoney['currency']}
+amount           = {givemoney['amount']}
+limit            = {givemoney['limit']}
+interval_amount  = {givemoney['interval_amount']}
+interval_unit    = {givemoney['interval_unit']}
 """
 
     with open(CONFIG_FILE, 'w', encoding='utf-8') as f:
@@ -437,16 +613,22 @@ def main():
     # Build output config
     # -------------------------------------------------------------------------
     out = ConfigParser()
-    for sec in ('bbs', 'game', 'login_sequence', 'always_respond', 'bot'):
+    for sec in ('bbs', 'game', 'login_sequence', 'always_respond', 'bot',
+                'commands', 'room', 'givemoney', 'heal'):
         out.add_section(sec)
 
     try:
-        host, port = setup_bbs(existing, out)
+        host, port    = setup_bbs(existing, out)
         setup_game(existing, out)
         setup_login_sequence(existing, out)
         setup_always_respond(existing, out)
         setup_bot(existing, out)
         setup_discord(existing, out)
+        # Collect configurable command names first so setup_commands can use them
+        freecoin_key  = setup_givemoney(existing, out)
+        heal_key      = setup_heal(existing, out)
+        setup_room(existing, out)
+        setup_commands(existing, out, freecoin_key, heal_key)
     except KeyboardInterrupt:
         print()
         print()

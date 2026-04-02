@@ -2,7 +2,7 @@
 NeXusMUDBOT - Build Script
 Compiles the bot into a distributable folder using PyInstaller.
 
-Output: dist/NeXusMUDBOT/
+Output: dist/NeXusMUDBOT-VERSION/
   NeXusMUDBOT(.exe)        - main bot (normal + headless modes)
   NeXusMUDBOT-setup(.exe)  - interactive setup wizard
 
@@ -10,7 +10,7 @@ Usage:
     python build.py           # Full build
     python build.py --clean   # Delete build/ and dist/ first, then build
 
-Version: 2026.03.30 2:30A
+Version: 2026.03.31 12:00P
 Created with Love <3 by Mark Laudenbach in Iowa USA!
 """
 
@@ -19,6 +19,17 @@ import os
 import shutil
 import subprocess
 import sys
+
+
+def get_version() -> str:
+    """Read VERSION from the spec file so build.py and the spec always agree."""
+    spec = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'nexusmudbot.spec')
+    with open(spec, encoding='utf-8') as f:
+        for line in f:
+            line = line.strip()
+            if line.startswith('VERSION'):
+                return line.split('=')[1].strip().strip("'\"")
+    return 'unknown'
 
 
 def main():
@@ -46,13 +57,14 @@ def main():
         print("Build FAILED. See output above for details.")
         sys.exit(1)
 
-    dist = os.path.abspath(os.path.join('dist', 'NeXusMUDBOT'))
+    version = get_version()
+    dist = os.path.abspath(os.path.join('dist', f'NeXusMUDBOT-{version}'))
     print()
     print("=" * 60)
-    print("Build complete!")
+    print(f"Build complete!  v{version}")
     print(f"Output folder: {dist}")
     print()
-    print("To distribute: zip the dist/NeXusMUDBOT/ folder.")
+    print(f"To distribute: zip the dist/NeXusMUDBOT-{version}/ folder.")
     print()
     print("First-time setup:")
     print("  NeXusMUDBOT-setup    <- run this first to create config.cfg")
