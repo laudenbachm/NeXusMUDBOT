@@ -40,7 +40,7 @@ Quick Video: https://www.youtube.com/watch?v=QSkWlknB8jA
 
 ### Option A — Pre-built Executable (recommended)
 
-1. Download and extract `NeXusMUDBOT-1.1.0.zip`
+1. Download and extract `NeXusMUDBOT-1.1.2.zip`
 2. Right-click **`NeXusMUDBOT-setup.exe`** → Run as administrator — creates your `config.cfg`
 3. Right-click **`NeXusMUDBOT.exe`** → Run as administrator — the bot starts and your browser opens automatically
 
