@@ -4,10 +4,11 @@ Serves the xterm.js terminal, the sysop dashboard, and JSON API endpoints —
 all from a single aiohttp server on web_port (default 8765).
 
 Routes:
-  GET  /             -> terminal.html  (Basic Auth required)
+  GET  /             -> dashboard.html (Basic Auth required)
+  GET  /terminal     -> terminal.html  (Basic Auth required)
   GET  /favicon.ico  -> favicon.ico
   WS   /ws           -> WebSocket terminal feed
-  GET  /dashboard    -> dashboard.html (Basic Auth required)
+  GET  /dashboard    -> dashboard.html (Basic Auth required, same as /)
   GET  /api/players  -> JSON (Basic Auth required)
   GET  /api/commands
   GET  /api/gossips
@@ -120,7 +121,13 @@ class WebTerminalServer:
     # -------------------------------------------------------------------------
 
     async def _index_handler(self, request: web.Request) -> web.Response:
-        """Serve the xterm.js terminal page (auth required)."""
+        """Serve the sysop dashboard at / (auth required)."""
+        if not self._check_auth(request):
+            return self._auth_required()
+        return web.FileResponse(os.path.join(_WEB_DIR, 'dashboard.html'))
+
+    async def _terminal_handler(self, request: web.Request) -> web.Response:
+        """Serve the xterm.js terminal page at /terminal (auth required)."""
         if not self._check_auth(request):
             return self._auth_required()
         return web.FileResponse(os.path.join(_WEB_DIR, 'terminal.html'))
@@ -274,6 +281,7 @@ class WebTerminalServer:
         """
         app = web.Application()
         app.router.add_get('/',                self._index_handler)
+        app.router.add_get('/terminal',        self._terminal_handler)
         app.router.add_get('/favicon.ico',     self._favicon_handler)
         app.router.add_get('/ws',              self._ws_handler)
         app.router.add_get('/dashboard',       self._dashboard_handler)
@@ -290,12 +298,9 @@ class WebTerminalServer:
         site = web.TCPSite(self._runner, 'localhost', self.port)
         await site.start()
 
-        term_url      = f'http://localhost:{self.port}/'
-        dashboard_url = f'http://localhost:{self.port}/dashboard'
-        logger.info(f"Web terminal running at {term_url}")
+        dashboard_url = f'http://localhost:{self.port}/'
         logger.info(f"Dashboard running at {dashboard_url}")
-        print(f"\nWeb terminal: {term_url}")
-        print(f"Dashboard:    {dashboard_url}\n")
+        print(f"\nDashboard: {dashboard_url}\n")
 
         if self.open_browser:
             import asyncio

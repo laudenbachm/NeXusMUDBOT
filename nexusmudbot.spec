@@ -17,7 +17,7 @@
 
 import sys
 
-VERSION = '1.1.0'
+VERSION = '1.1.2'
 
 # Shared hidden imports needed by the main bot executable
 HIDDEN = [
@@ -47,6 +47,7 @@ HIDDEN = [
     'commands.info',
     'commands.money',
     'commands.heal',
+    'commands.dice',
     'web.server',
 ]
 
