@@ -36,13 +36,39 @@ async def cmd_discord(bot, player: str, args: str):
 
 @command("@help")
 async def cmd_help(bot, player: str, args: str):
-    """Send the player a list of all enabled bot commands."""
+    """
+    Send the player a list of all enabled bot commands.
+    Splits into multiple telepaths if the list exceeds 140 characters per line.
+    """
     enabled = [
         name for name in cmd_registry.list_commands()
         if bot.config.getboolean('commands', name.lstrip('@').lower(), fallback=True)
     ]
-    await bot.send(f"/{player} Commands: {' '.join(enabled)}\r")
-    logger.info(f"Sent help list to {player}")
+
+    # Build lines that fit within the 140-character telepath limit.
+    # First line starts with "Commands: ", continuation lines start with "...".
+    lines   = []
+    prefix  = f"/{player} Commands: "
+    current = prefix
+
+    for cmd in enabled:
+        # +1 for the space separator between commands
+        candidate = current + (cmd if current == prefix else ' ' + cmd)
+        if len(candidate) > 140 and current != prefix:
+            # Current line is full — flush it and start a continuation line
+            lines.append(current)
+            current = f"/{player} ... {cmd}"
+        else:
+            current = candidate
+
+    # Flush the last line
+    if current not in (prefix, ''):
+        lines.append(current)
+
+    for line in lines:
+        await bot.send(line + "\r")
+
+    logger.info(f"Sent help list to {player} in {len(lines)} telepath(s)")
 
 
 @command("@stats")

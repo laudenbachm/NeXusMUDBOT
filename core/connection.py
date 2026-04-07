@@ -37,6 +37,7 @@ import commands.alignment  # noqa: F401 - registers @saint, @good, @evil, etc.
 import commands.info       # noqa: F401 - registers @discord, @help, @stats
 import commands.money      # registered via commands.money.register(config) in __init__
 import commands.heal       # registered via commands.heal.register(config) in __init__
+import commands.dice       # noqa: F401 - registers @rolldice
 
 logger = logging.getLogger('mudbot.connection')
 

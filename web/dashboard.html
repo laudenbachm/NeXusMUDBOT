@@ -154,7 +154,7 @@ td.center { text-align: center; }
 
 <div id="header">
     <h1>NeXusMUDBOT Dashboard</h1>
-    <span class="ver">v1.1.0</span>
+    <span class="ver">v1.1.2</span>
 </div>
 
 <div id="tabbar">
@@ -172,7 +172,7 @@ td.center { text-align: center; }
 
     <!-- ── Terminal ── -->
     <div id="pane-terminal" class="tab-pane active">
-        <iframe src="/"></iframe>
+        <iframe src="/terminal"></iframe>
     </div>
 
     <!-- ── Players ── -->
@@ -192,7 +192,7 @@ td.center { text-align: center; }
                     <th>First Seen</th><th>Last Seen</th>
                     <th>Alignment</th><th>Lawful Status</th>
                 </tr></thead>
-                <tbody><tr><td class="msg-cell" colspan="6">Click Refresh to load data.</td></tr></tbody>
+                <tbody><tr><td class="msg-cell" colspan="6">Loading…</td></tr></tbody>
             </table>
         </div>
         <div class="statusbar" id="s-players">Ready.</div>
@@ -219,7 +219,7 @@ td.center { text-align: center; }
                 <thead><tr>
                     <th>Date / Time</th><th>Player</th><th>Command</th><th>Arguments</th>
                 </tr></thead>
-                <tbody><tr><td class="msg-cell" colspan="4">Click Refresh to load data.</td></tr></tbody>
+                <tbody><tr><td class="msg-cell" colspan="4">Loading…</td></tr></tbody>
             </table>
         </div>
         <div class="statusbar" id="s-commands">Ready.</div>
@@ -242,7 +242,7 @@ td.center { text-align: center; }
         <div class="table-wrap">
             <table id="t-gossips">
                 <thead><tr><th>Date / Time</th><th>Sender</th><th>Message</th></tr></thead>
-                <tbody><tr><td class="msg-cell" colspan="3">Click Refresh to load data.</td></tr></tbody>
+                <tbody><tr><td class="msg-cell" colspan="3">Loading…</td></tr></tbody>
             </table>
         </div>
         <div class="statusbar" id="s-gossips">Ready.</div>
@@ -265,7 +265,7 @@ td.center { text-align: center; }
         <div class="table-wrap">
             <table id="t-auctions">
                 <thead><tr><th>Date / Time</th><th>Sender</th><th>Message</th></tr></thead>
-                <tbody><tr><td class="msg-cell" colspan="3">Click Refresh to load data.</td></tr></tbody>
+                <tbody><tr><td class="msg-cell" colspan="3">Loading…</td></tr></tbody>
             </table>
         </div>
         <div class="statusbar" id="s-auctions">Ready.</div>
@@ -289,7 +289,7 @@ td.center { text-align: center; }
                     <th>#</th><th>Connected</th><th>Disconnected</th>
                     <th>Duration</th><th>Reason</th>
                 </tr></thead>
-                <tbody><tr><td class="msg-cell" colspan="5">Click Refresh to load data.</td></tr></tbody>
+                <tbody><tr><td class="msg-cell" colspan="5">Loading…</td></tr></tbody>
             </table>
         </div>
         <div class="statusbar" id="s-sessions">Ready.</div>
@@ -312,7 +312,7 @@ td.center { text-align: center; }
         <div class="table-wrap">
             <table id="t-money_log">
                 <thead><tr><th>#</th><th>Player</th><th>Given At</th></tr></thead>
-                <tbody><tr><td class="msg-cell" colspan="3">Click Refresh to load data.</td></tr></tbody>
+                <tbody><tr><td class="msg-cell" colspan="3">Loading…</td></tr></tbody>
             </table>
         </div>
         <div class="statusbar" id="s-money_log">Ready.</div>
@@ -335,7 +335,7 @@ td.center { text-align: center; }
         <div class="table-wrap">
             <table id="t-heal_log">
                 <thead><tr><th>#</th><th>Player</th><th>Healed At</th></tr></thead>
-                <tbody><tr><td class="msg-cell" colspan="3">Click Refresh to load data.</td></tr></tbody>
+                <tbody><tr><td class="msg-cell" colspan="3">Loading…</td></tr></tbody>
             </table>
         </div>
         <div class="statusbar" id="s-heal_log">Ready.</div>
@@ -346,11 +346,21 @@ td.center { text-align: center; }
 <script>
 // ── Tab switching ────────────────────────────────────────────────────────────
 
+// Tracks which data tabs have been loaded at least once.
+// Auto-load fires on first visit only — after that the sysop controls refresh.
+const _loaded = new Set();
+
 function showTab(btn, name) {
     document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
     document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
     btn.classList.add('active');
     document.getElementById('pane-' + name).classList.add('active');
+
+    // Auto-load data tabs on first visit (terminal has no data to fetch)
+    if (name !== 'terminal' && !_loaded.has(name)) {
+        _loaded.add(name);
+        load(name);
+    }
 }
 
 // ── Formatting helpers ───────────────────────────────────────────────────────

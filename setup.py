@@ -8,7 +8,7 @@ Usage:
     python setup.py            # Run the full setup wizard
     python setup.py --skip     # Skip setup (exit immediately, nothing written)
 
-Version: 2026.03.31 12:00P
+Version: 2026.04.06 12:00P
 Created with Love <3 by Mark Laudenbach in Iowa USA!
 """
 
@@ -260,11 +260,12 @@ def setup_commands(cfg: ConfigParser, out: ConfigParser, freecoin_key: str, heal
         ('discord',  'discord'),
         ('help',     'help'),
         ('stats',    'stats'),
+        ('rolldice', 'rolldice'),
     ]
     # Config-driven commands — key is derived from the configured command name
     configurable = [
-        (freecoin_key, f'@{freecoin_key} (free coins)'),
-        (heal_key,     f'@{heal_key} (heal)'),
+        (freecoin_key, f'{freecoin_key} (free coins)'),
+        (heal_key,     f'{heal_key} (heal)'),
     ]
 
     for key, label in fixed + configurable:
@@ -585,7 +586,7 @@ def main():
     # -------------------------------------------------------------------------
     print()
     print("  ╔══════════════════════════════════════════════════════════╗")
-    print("  ║           NeXusMUDBOT  —  Setup Wizard                  ║")
+    print("  ║           NeXusMUDBOT  —  Setup Wizard                   ║")
     print("  ╚══════════════════════════════════════════════════════════╝")
     print()
     print("  This wizard will create your config.cfg file.")
